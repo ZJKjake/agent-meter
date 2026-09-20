@@ -15,6 +15,7 @@ export type ProviderState =
   | 'authentication-required'
   | 'mock'
   | 'setup-required'
+  | 'waiting'
   | 'stale'
   | 'unavailable'
   | 'unsupported';

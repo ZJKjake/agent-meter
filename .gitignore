@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 coverage/
 .vscode-test/
@@ -12,9 +12,6 @@ coverage/
 .env
 .env.*
 !.env.example
-
-packages/*/dist/
-packages/local/LICENSE
 
 # Local planning, validation output, reference material, and design drafts.
 /out/

@@ -6,7 +6,7 @@ import {
 } from '../src/infrastructure/collectors/cursorPersonalUsageCollector';
 
 describe('CursorPersonalUsageCollector', () => {
-  it('is opt-in and never reads credentials while disabled', async () => {
+  it('respects an explicit opt-out and never reads credentials while disabled', async () => {
     const readToken = vi.fn(async () => ({
       kind: 'found' as const,
       token: 'must-not-be-read',
@@ -122,7 +122,7 @@ describe('CursorPersonalUsageCollector', () => {
     expect(snapshot).toMatchObject({
       state: 'unavailable',
       records: [],
-      message: 'Cursor changed its private usage format. No usage is shown.',
+      message: 'Cursor changed its usage format. AgentMeter will retry automatically.',
     });
     expect(JSON.stringify(snapshot)).not.toContain('private-test-token');
   });

@@ -13,6 +13,13 @@ function getManifestErrors(manifest, lockfile) {
     );
   }
 
+  for (const field of ['extensionDependencies', 'extensionPack']) {
+    if (manifest[field] !== undefined &&
+        (!Array.isArray(manifest[field]) || manifest[field].length > 0)) {
+      errors.push(`${field} must be empty. AgentMeter must install as one extension.`);
+    }
+  }
+
   if (lockfile.version !== manifest.version) {
     errors.push(
       `package-lock.json version ${lockfile.version} does not match package.json version ${manifest.version}.`,

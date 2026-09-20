@@ -3,6 +3,7 @@
 test/
 src/
 tsconfig.json
+vitest.config.mts
 esbuild.js
 scripts/
 **/*.map

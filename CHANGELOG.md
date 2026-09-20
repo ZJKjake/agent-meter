@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.1.5 — 2026-09-20
+
+- Package AgentMeter as one extension with no AgentMeter Local dependency.
+- Automatically move an existing remote installation to the desktop using the
+  same shipped package, with a bounded reload attempt per client and release.
+- Run the bundled Claude Code and Codex collector through the editor's existing
+  remote connection. Cursor usage continues to use the desktop account.
+- Collect usage in SSH windows without an open folder. Verify the collector is
+  on the intended machine before accessing providers or their settings.
+- Select the remote launcher from the remote filesystem, so desktop shell
+  settings do not interfere with machines running a different operating system.
+- Enable Cursor personal-plan discovery by default while preserving explicit opt-outs.
+- Automatically connect Claude's status line while preserving an existing
+  formatter and unrelated settings. Show Waiting for usage until its first update.
+- Preserve later user edits to a managed Claude status command, and detect native
+  Windows and npm Claude installations even when the editor has a limited PATH.
+- Support custom Claude configuration directories and improve Windows Claude
+  command quoting. Add a Windows remote transport; native Windows SSH acceptance
+  remains unverified. Require VS Code 1.93+ for its public terminal API.
+- Remove the redundant Provider status section so the dashboard focuses on usage.
+- Keep bounded requests, automatic retry, and clearly labeled last-known readings.
+- Bound Cursor's complete network request and handle interrupted response bodies
+  without leaving collection stuck or crashing the extension host.
+- Automatically reconnect a repeatedly canceled remote filesystem after a
+  previously working SSH connection, with a reload cooldown and an opt-out.
+  Installed-package testing verified recovery after a full server restart and
+  preservation of an unsaved document.
+- Broader platform and live-provider validation limits are documented in the
+  README. The original SSH fixes shipped in 0.1.4, documented below.
+
 All notable AgentMeter changes are documented here.
 
 ## 0.1.4 — 2026-09-10

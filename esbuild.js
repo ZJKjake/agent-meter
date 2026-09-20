@@ -4,13 +4,8 @@ const watch = process.argv.includes('--watch');
 
 const configurations = [
   {
-    entryPoints: ['src/localExtension.ts'],
-    outfile: 'packages/local/dist/local-extension.js',
-    external: ['vscode'],
-  },
-  {
-    entryPoints: ['src/infrastructure/claude/claudeStatuslineBridge.ts'],
-    outfile: 'packages/local/dist/claude-statusline-bridge.js',
+    entryPoints: ['src/infrastructure/hosts/remoteWorker.ts'],
+    outfile: 'dist/remote-worker.cjs',
     external: [],
   },
   {

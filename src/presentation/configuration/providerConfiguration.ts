@@ -46,7 +46,7 @@ export async function configureClaudeCode(
       ? ` A backup was saved to ${result.backupPath}.`
       : '';
     void vscode.window.showInformationMessage(
-      `Claude Code status line configured for AgentMeter.${backupMessage} Restart Claude Code to apply it.`,
+      `Claude Code status line configured for AgentMeter.${backupMessage} Usage appears after Claude Code provides its next status update.`,
     );
   } catch {
     console.error('AgentMeter failed to configure Claude Code.');
@@ -59,7 +59,7 @@ export async function configureClaudeCode(
 export async function configureCursor(): Promise<void> {
   const configuration = vscode.workspace.getConfiguration('agentmeter');
   const key = 'cursor.experimentalPersonalUsage.enabled';
-  const isEnabled = configuration.get<boolean>(key, false);
+  const isEnabled = configuration.get<boolean>(key, true);
 
   if (isEnabled) {
     const choice = await vscode.window.showWarningMessage(

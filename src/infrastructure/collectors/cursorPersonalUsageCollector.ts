@@ -52,7 +52,7 @@ class CursorAdapterError extends Error {
 }
 
 /**
- * Opt-in personal-plan adapter for Cursor's private local integration.
+ * Automatically discovers the desktop account through Cursor's private integration.
  *
  * The access token is read from Cursor's application database for each
  * refresh, held only in memory, and sent only to Cursor's HTTPS API. Cursor's
@@ -147,9 +147,7 @@ export class CursorPersonalUsageCollector implements UsageCollector {
         throw new CursorAdapterError('schema');
       }
 
-      // A working provider needs no note. The opt-in dialog carries the full
-      // disclosure, and the card footer names the source on every refresh, so
-      // repeating it here only flags healthy data as something to worry about.
+      // Privacy and API limitations are documented in settings and the README.
       return {
         tool: this.tool,
         state: 'available',
@@ -171,8 +169,8 @@ export class CursorPersonalUsageCollector implements UsageCollector {
           kind === 'authentication'
             ? 'Cursor rejected the local session. Sign in to Cursor again.'
             : kind === 'schema'
-              ? 'Cursor changed its private usage format. No usage is shown.'
-              : 'Cursor personal usage could not be reached. No usage is shown.',
+              ? 'Cursor changed its usage format. AgentMeter will retry automatically.'
+              : 'Cursor usage could not be reached. AgentMeter will retry automatically.',
       };
     }
   }
@@ -327,6 +325,7 @@ async function requestCursorUsage(
   }
 
   const body = '{}';
+  let deadline: ReturnType<typeof setTimeout> | undefined;
 
   return new Promise<unknown>((resolve, reject) => {
     const request = httpsRequest(
@@ -345,6 +344,10 @@ async function requestCursorUsage(
         const statusCode = response.statusCode ?? 0;
         const chunks: Buffer[] = [];
         let size = 0;
+        // IncomingMessage emits its own error after an interrupted response.
+        // Handle it separately from ClientRequest to keep the host alive.
+        response.once('error', () => reject(new CursorAdapterError('network')));
+        response.once('aborted', () => reject(new CursorAdapterError('network')));
 
         response.on('data', (chunk: Buffer | string) => {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -376,9 +379,13 @@ async function requestCursorUsage(
       },
     );
 
-    request.setTimeout(timeoutMs, () => {
-      request.destroy(new CursorAdapterError('network'));
-    });
+    // A socket idle timeout starts after connection and can be extended by a
+    // trickling response. Bound DNS, connection and the entire body together.
+    deadline = setTimeout(() => {
+      const error = new CursorAdapterError('network');
+      request.destroy(error);
+      reject(error);
+    }, timeoutMs);
     request.once('error', (error) => {
       reject(
         error instanceof CursorAdapterError
@@ -387,7 +394,7 @@ async function requestCursorUsage(
       );
     });
     request.end(body);
-  });
+  }).finally(() => clearTimeout(deadline));
 }
 
 function resolveSqliteCommand(

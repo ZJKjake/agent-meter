@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { posix, win32 } from 'node:path';
 import {
   ProviderSnapshot,
   UsageCollector,
@@ -29,19 +29,22 @@ export class ClaudeUsageCollector implements UsageCollector {
     private readonly staleAfterMs = DEFAULT_CLAUDE_CACHE_STALE_AFTER_MS,
     private readonly now: () => Date = () => new Date(),
     private readonly isInstalled: () => boolean = isClaudeCodeInstalled,
+    private readonly prepare?: () => Promise<boolean>,
   ) {}
 
   public async collect(): Promise<ProviderSnapshot> {
+    const prepared = this.prepare && this.isInstalled()
+      ? await this.prepare().catch(() => false) : false;
     const result = await readClaudeUsageCache(this.cachePath);
 
     if (result.kind === 'missing') {
       return this.unavailableSnapshot(
-        // The provider state already reads "Setup required" everywhere this
-        // is shown, so the message only carries the action.
-        this.isInstalled()
-          ? 'Run AgentMeter: Configure Claude Code to show usage.'
-          : 'Claude Code was not detected. Install it, sign in, then configure the AgentMeter bridge.',
-        'setup-required',
+        prepared
+          ? 'AgentMeter is connected. Usage will appear when Claude Code next updates its status line.'
+          : this.isInstalled()
+            ? 'Run AgentMeter: Configure Claude Code to show usage.'
+            : 'Claude Code was not detected on this machine. Usage will connect automatically once it is installed and signed in.',
+        prepared ? 'waiting' : 'setup-required',
       );
     }
 
@@ -110,7 +113,7 @@ export class ClaudeUsageCollector implements UsageCollector {
 
   private unavailableSnapshot(
     message: string,
-    state: 'setup-required' | 'unavailable',
+    state: 'setup-required' | 'waiting' | 'unavailable',
   ): ProviderSnapshot {
     return {
       tool: this.tool,
@@ -159,25 +162,33 @@ export function isClaudeCodeInstalled(
   fileExists: (path: string) => boolean = existsSync,
 ): boolean {
   const executable = platform === 'win32' ? 'claude.exe' : 'claude';
-  const pathDelimiter = platform === 'win32' ? ';' : delimiter;
+  const pathJoin = platform === 'win32' ? win32.join : posix.join;
+  const pathDelimiter = platform === 'win32' ? ';' : ':';
   const pathCandidates = (pathValue ?? '')
     .split(pathDelimiter)
     .filter(Boolean)
-    .map((directory) => join(directory, executable));
+    .flatMap((directory) => platform === 'win32'
+      ? ['claude.exe', 'claude.cmd'].map((name) => pathJoin(directory, name))
+      : [pathJoin(directory, executable)]);
   const nativeCandidates =
     platform === 'darwin'
       ? [
           '/opt/homebrew/bin/claude',
           '/usr/local/bin/claude',
-          join(homeDirectory, '.local', 'bin', 'claude'),
+          pathJoin(homeDirectory, '.local', 'bin', 'claude'),
         ]
       : platform === 'linux'
         ? [
             '/usr/local/bin/claude',
             '/usr/bin/claude',
-            join(homeDirectory, '.local', 'bin', 'claude'),
+            pathJoin(homeDirectory, '.local', 'bin', 'claude'),
           ]
-        : [];
+        : platform === 'win32'
+          ? [
+              pathJoin(homeDirectory, '.local', 'bin', 'claude.exe'),
+              pathJoin(homeDirectory, 'AppData', 'Roaming', 'npm', 'claude.cmd'),
+            ]
+          : [];
 
   return [...pathCandidates, ...nativeCandidates].some(fileExists);
 }

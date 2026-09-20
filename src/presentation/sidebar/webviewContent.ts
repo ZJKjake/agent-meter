@@ -615,27 +615,13 @@ export function getWebviewContent(
     <div class="cards" id="cards" aria-live="polite"></div>
   </main>
 
-  <section class="overview" aria-labelledby="overview-label" aria-live="polite">
-    <div class="overview-top">
-      <div>
-        <div class="section-label" id="overview-label">Provider status</div>
-        <div class="overview-value" id="overview-value">Checking providers…</div>
-      </div>
-      <button class="secondary-button" id="configure-providers" type="button">Set up providers</button>
-    </div>
-    <div class="overview-meta" id="overview-meta">Reading usage from your connected providers.</div>
-  </section>
-
   <p class="privacy-note">Percentages always mean remaining quota and are never combined. Credentials stay with each provider.</p>
 
   <script id="dashboard-data" type="application/json" nonce="${nonce}">${serializedDashboard}</script>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const cardsElement = document.getElementById('cards');
-    const overviewValueElement = document.getElementById('overview-value');
-    const overviewMetaElement = document.getElementById('overview-meta');
     const refreshButton = document.getElementById('refresh-button');
-    const configureProvidersButton = document.getElementById('configure-providers');
     const initialDataElement = document.getElementById('dashboard-data');
     let dashboard = JSON.parse(initialDataElement.textContent || '{"cards":[],"generatedAt":""}');
 
@@ -769,6 +755,7 @@ export function getWebviewContent(
         'authentication-required': 'Sign in',
         'mock': 'Development',
         'setup-required': 'Set up',
+        'waiting': 'Waiting for usage',
         'stale': 'Stale',
         'unavailable': 'Unavailable',
         'unsupported': 'Unsupported'
@@ -986,9 +973,9 @@ export function getWebviewContent(
         : '<div class="empty-provider">' +
             '<div class="empty-metric" aria-hidden="true">—</div>' +
             '<div class="empty-label">' + escapeHtml(card.message || 'Usage is not available for this provider yet.') + '</div>' +
-            '<button class="primary-button provider-action" type="button" data-provider="' + escapeHtml(card.tool) + '">' +
+            (card.providerState === 'waiting' ? '' : '<button class="primary-button provider-action" type="button" data-provider="' + escapeHtml(card.tool) + '">' +
               escapeHtml(getProviderActionLabel(card.tool, card.providerState)) +
-            '</button>' +
+            '</button>') +
           '</div>';
       const staleActionMarkup = card.providerState === 'stale' && !card.isPreviousReading
         ? '<button class="secondary-button provider-action" type="button" data-provider="' + escapeHtml(card.tool) + '">' +
@@ -1033,28 +1020,9 @@ export function getWebviewContent(
       const cards = dashboard.cards || [];
 
       if (!cards.length && !dashboard.generatedAt) {
-        overviewValueElement.textContent = 'Checking providers…';
-        overviewMetaElement.textContent = 'Reading usage from your connected providers.';
         cardsElement.innerHTML = renderSkeletons();
         setRefreshing(true);
         return;
-      }
-
-      const reportingCards = cards.filter(function(card) {
-        return !card.isPreviousReading && (card.providerState === 'available' || card.providerState === 'mock' || card.providerState === 'stale');
-      });
-      const attentionCount = Math.max(0, cards.length - reportingCards.length);
-      overviewValueElement.textContent = reportingCards.length === cards.length && cards.length > 0
-        ? 'All providers reporting'
-        : reportingCards.length + ' of ' + cards.length + ' providers reporting';
-      overviewMetaElement.textContent = attentionCount
-        ? attentionCount + (attentionCount === 1 ? ' provider needs attention' : ' providers need attention') + ' · ' + formatUpdatedDate(dashboard.generatedAt)
-        : 'All values show remaining quota · ' + formatUpdatedDate(dashboard.generatedAt);
-
-      if (dashboard.refreshError) {
-        overviewMetaElement.textContent = 'Connection interrupted · Retrying automatically · ' + formatUpdatedDate(dashboard.generatedAt);
-      } else if (cards.some(function(card) { return card.isPreviousReading || card.providerState === 'unavailable'; })) {
-        overviewMetaElement.textContent += ' · Retrying automatically';
       }
 
       cardsElement.innerHTML = cards.length
@@ -1070,10 +1038,6 @@ export function getWebviewContent(
     }
 
     refreshButton.addEventListener('click', requestRefresh);
-
-    configureProvidersButton.addEventListener('click', function() {
-      vscode.postMessage({ command: 'configureProviders' });
-    });
 
     cardsElement.addEventListener('click', function(event) {
       const actionTarget = event.target instanceof Element
@@ -1104,7 +1068,6 @@ export function getWebviewContent(
           '<span>' + escapeHtml(event.data.message) + '</span><br>' +
           '<button class="primary-button retry-action" type="button">Try again</button>' +
         '</div>';
-        overviewMetaElement.textContent = 'The last available values may be out of date.';
         setRefreshing(false);
       }
     });

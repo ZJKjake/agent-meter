@@ -23,8 +23,9 @@ export interface ClaudeSettingsWriteResult {
 
 export function getClaudeSettingsPath(
   homeDirectory: string = homedir(),
+  environment: NodeJS.ProcessEnv = process.env,
 ): string {
-  return join(homeDirectory, '.claude', 'settings.json');
+  return join(environment.CLAUDE_CONFIG_DIR || join(homeDirectory, '.claude'), 'settings.json');
 }
 
 export function getClaudeBridgeInstallPath(
@@ -63,14 +64,30 @@ export function buildClaudeStatusLineCommand(
   bridgePath: string,
   runtimePath = process.execPath,
   platform: NodeJS.Platform = process.platform,
+  args: readonly string[] = [],
 ): string {
+  if (platform === 'win32') {
+    // Claude uses Git Bash or PowerShell on Windows, never cmd.exe syntax.
+    // An encoded PowerShell entry point works through either shell and keeps
+    // paths, spaces and forwarded commands out of the outer shell parser.
+    const program = [
+      "$ErrorActionPreference='Stop'",
+      "$env:ELECTRON_RUN_AS_NODE='1'",
+      '$OutputEncoding=New-Object System.Text.UTF8Encoding($false)',
+      '[Console]::InputEncoding=$OutputEncoding',
+      '[Console]::OutputEncoding=$OutputEncoding',
+      '$am_input=[Console]::In.ReadToEnd()',
+      `$am_input | & ${quotePowerShell(runtimePath.replace(/\\/g, '/'))} ${quotePowerShell(bridgePath.replace(/\\/g, '/'))} ${args.map(quotePowerShell).join(' ')}`,
+      'exit $LASTEXITCODE',
+    ].join('; ') + (args.includes('--agentmeter-managed') ? `\n# ${args.join(' ')}` : '');
+    return `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(program, 'utf16le').toString('base64')}`;
+  }
   const runtime = quoteForShell(runtimePath, platform);
   const bridge = quoteForShell(bridgePath, platform);
-
-  return platform === 'win32'
-    ? `set "ELECTRON_RUN_AS_NODE=1" && ${runtime} ${bridge}`
-    : `ELECTRON_RUN_AS_NODE=1 ${runtime} ${bridge}`;
+  return `ELECTRON_RUN_AS_NODE=1 ${runtime} ${bridge}${args.length ? ' ' + args.join(' ') : ''}`;
 }
+
+export function quotePowerShell(value: string): string { return `'${value.replace(/'/g, "''")}'`; }
 
 export async function installClaudeStatusLineBridge(
   extensionPath: string,
@@ -140,7 +157,7 @@ export async function writeClaudeSettings(
   return { backupPath };
 }
 
-function quoteForShell(value: string, platform: NodeJS.Platform): string {
+export function quoteForShell(value: string, platform: NodeJS.Platform): string {
   if (platform === 'win32') {
     return `"${value.replace(/"/g, '\\"')}"`;
   }

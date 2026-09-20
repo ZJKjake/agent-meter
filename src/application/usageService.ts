@@ -278,6 +278,8 @@ export class UsageService {
         return 'Mock/development data';
       case 'setup-required':
         return 'Setup required';
+      case 'waiting':
+        return 'Waiting for usage';
       case 'stale':
         return 'Stale data';
       case 'unsupported':
@@ -297,6 +299,8 @@ export class UsageService {
         return 'Development-only sample data is being shown.';
       case 'setup-required':
         return 'Configure this provider to read usage.';
+      case 'waiting':
+        return 'Usage appears after the provider sends its next update.';
       case 'stale':
         return 'Showing the last known usage.';
       case 'unsupported':

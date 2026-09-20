@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildClaudeStatusLineCommand,
+  getClaudeSettingsPath,
   installClaudeStatusLineBridge,
   mergeClaudeStatusLineSettings,
   readClaudeSettings,
@@ -18,6 +19,21 @@ import {
 } from '../src/infrastructure/claude/claudeSettings';
 
 describe('Claude settings integration', () => {
+  it('honors a custom Claude configuration directory', () => {
+    expect(getClaudeSettingsPath('/home/fixture', { CLAUDE_CONFIG_DIR: '/configured/claude' }))
+      .toBe(join('/configured/claude', 'settings.json'));
+    expect(getClaudeSettingsPath('/home/fixture', {})).toBe(join('/home/fixture', '.claude', 'settings.json'));
+  });
+
+  it('uses a PowerShell entry point compatible with both Windows Claude shells', () => {
+    const command = buildClaudeStatusLineCommand("C:\\Users\\O'Brien\\bridge.js", 'C:\\Program Files\\Cursor\\Cursor.exe', 'win32');
+    expect(command).toMatch(/^powershell\.exe .* -EncodedCommand [A-Za-z0-9+/]+=*$/);
+    const program = Buffer.from(command.split(' ').at(-1)!, 'base64').toString('utf16le');
+    expect(program).toContain("& 'C:/Program Files/Cursor/Cursor.exe' 'C:/Users/O''Brien/bridge.js'");
+    expect(program).toContain('[Console]::In.ReadToEnd()');
+    expect(program).toContain("$env:ELECTRON_RUN_AS_NODE='1'");
+  });
+
   it('preserves existing settings while replacing statusLine', () => {
     const merged = mergeClaudeStatusLineSettings(
       {

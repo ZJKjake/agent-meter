@@ -7,8 +7,6 @@
       "request": "launch",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
-        "--extensionDevelopmentKind=workspace",
-        "--extensionDevelopmentPath=${workspaceFolder}/packages/local",
         "--extensionDevelopmentKind=ui"
       ],
       "outFiles": [

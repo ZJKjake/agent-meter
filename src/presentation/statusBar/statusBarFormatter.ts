@@ -255,6 +255,8 @@ function getProviderStateLabel(
       return 'Mock/development data';
     case 'setup-required':
       return 'Setup required';
+    case 'waiting':
+      return 'Waiting for usage';
     case 'stale':
       return 'Stale data';
     case 'unsupported':

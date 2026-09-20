@@ -35,6 +35,13 @@ jobs:
       - name: Type-check
         run: npm run check-types
 
+      - name: Require native Windows test shells
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Command powershell.exe -ErrorAction Stop
+          Get-Command pwsh.exe -ErrorAction Stop
+
       - name: Test
         run: npm test
 

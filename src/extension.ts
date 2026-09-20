@@ -8,23 +8,45 @@ import {
 } from './domain/usage';
 import { ClaudeUsageCollector } from './infrastructure/collectors/claudeUsageCollector';
 import { CodexUsageCollector } from './infrastructure/collectors/codexUsageCollector';
-import { configureClaudeCode, configureCodex } from './presentation/configuration/providerConfiguration';
+import { CursorPersonalUsageCollector, getCursorStateDatabasePathFromStorage } from './infrastructure/collectors/cursorPersonalUsageCollector';
+import { configureClaudeCode, configureCodex, configureCursor } from './presentation/configuration/providerConfiguration';
 import { HostUsageRepository } from './infrastructure/hosts/hostUsageRepository';
-import { LOCAL_COLLECT_COMMAND, LOCAL_CONFIGURE_COMMAND } from './infrastructure/hosts/usageProtocol';
+import { encodeUsage } from './infrastructure/hosts/usageProtocol';
+import { RemoteUsageRepository } from './infrastructure/hosts/remoteUsageRepository';
 import { CollectorUsageRepository } from './infrastructure/usage/collectorUsageRepository';
 import { AgentMeterViewProvider } from './presentation/sidebar/agentMeterViewProvider';
 import { StatusBarManager } from './presentation/statusBar/statusBarManager';
+import { migrateToDesktop } from './infrastructure/installation/desktopMigration';
+import { ensureClaudeStatusLine } from './infrastructure/claude/automaticClaudeSetup';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 export function activate(context: vscode.ExtensionContext): void {
+  if (vscode.env.remoteName && context.extension.extensionKind === vscode.ExtensionKind.Workspace) {
+    void migrateToDesktop(context);
+    return;
+  }
   const extensionVersion = getExtensionVersion(context);
   const isRemote = Boolean(vscode.env.remoteName);
-  const workspaceRepository = new CollectorUsageRepository([
-    new ClaudeUsageCollector(),
+  const desktopRepository = new CollectorUsageRepository([
+    new CursorPersonalUsageCollector({
+      clientVersion: extensionVersion,
+      databasePath: /cursor/i.test(vscode.env.appName)
+        ? getCursorStateDatabasePathFromStorage(context.globalStorageUri.fsPath) : undefined,
+      isEnabled: () => vscode.workspace.getConfiguration('agentmeter')
+        .get<boolean>('cursor.experimentalPersonalUsage.enabled', true),
+    }),
+    new ClaudeUsageCollector(undefined, undefined, undefined, undefined, async () => {
+      if (!vscode.workspace.getConfiguration('agentmeter').get('claude.autoConfigure', true)) { return false; }
+      return ensureClaudeStatusLine({ bridgeSource: await readFile(join(context.extensionPath, 'dist', 'claude-statusline-bridge.js'), 'utf8') });
+    }),
     new CodexUsageCollector(undefined, undefined, extensionVersion),
   ]);
+  const workspaceRepository = isRemote ? new RemoteUsageRepository(context) : undefined;
+  if (workspaceRepository) { context.subscriptions.push(workspaceRepository); }
   const usageRepository = new HostUsageRepository(
-    () => vscode.commands.executeCommand(LOCAL_COLLECT_COMMAND, isRemote ? 'cursor-only' : undefined),
-    isRemote ? workspaceRepository : undefined,
+    () => desktopRepository.getUsage(isRemote ? ['cursor'] : undefined).then((usage) => encodeUsage(usage)),
+    workspaceRepository,
     getWorkspaceLabel(vscode.env.remoteName),
   );
   const usageService = new UsageService(
@@ -45,7 +67,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     dashboardStore.subscribe((event) => {
       refreshScheduler.setRetrying(event.type === 'error' || Boolean(event.dashboard.refreshError) ||
-        event.dashboard.cards.some((card) => card.providerState === 'unavailable' || card.isPreviousReading));
+        event.dashboard.cards.some((card) => card.providerState === 'unavailable' || card.providerState === 'waiting' || card.isPreviousReading));
     }),
     statusBarManager,
     refreshScheduler,
@@ -65,13 +87,13 @@ export function activate(context: vscode.ExtensionContext): void {
       vscode.commands.executeCommand('workbench.view.extension.agentmeter'),
     ),
     vscode.commands.registerCommand('agentmeter.configureClaudeCode', () =>
-      configureProvider('claude-code', context, dashboardStore),
+      configureProvider('claude-code', context, dashboardStore, workspaceRepository),
     ),
     vscode.commands.registerCommand('agentmeter.configureCursor', () =>
-      configureProvider('cursor', context, dashboardStore),
+      configureProvider('cursor', context, dashboardStore, workspaceRepository),
     ),
     vscode.commands.registerCommand('agentmeter.configureCodex', () =>
-      configureProvider('codex', context, dashboardStore),
+      configureProvider('codex', context, dashboardStore, workspaceRepository),
     ),
     vscode.commands.registerCommand('agentmeter.configureProviders', () =>
       configureProviders(),
@@ -190,19 +212,20 @@ async function configureProvider(
   tool: 'cursor' | 'claude-code' | 'codex',
   context: vscode.ExtensionContext,
   dashboardStore: DashboardStore,
+  workspaceRepository?: RemoteUsageRepository,
 ): Promise<void> {
-  const location = tool === 'cursor' || !vscode.env.remoteName ? 'local' : 'workspace';
   dashboardStore.clearPreviousUsage(tool);
   try {
-    if (location === 'local') {
-      await vscode.commands.executeCommand(LOCAL_CONFIGURE_COMMAND, tool);
+    if (tool === 'cursor') {
+      await configureCursor();
     } else if (tool === 'claude-code') {
-      await configureClaudeCode(context);
+      if (workspaceRepository) { await workspaceRepository.configureClaude(); }
+      else { await configureClaudeCode(context); }
     } else {
-      await configureCodex('the remote workspace');
+      await configureCodex(workspaceRepository ? 'the remote workspace' : 'this computer');
     }
     await dashboardStore.refresh();
   } catch {
-    void vscode.window.showErrorMessage('AgentMeter could not reach this computer. Reload the window to reconnect.');
+    void vscode.window.showErrorMessage('AgentMeter could not configure this provider. Check the connection and try again.');
   }
 }

@@ -2,13 +2,40 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ClaudeUsageCollector } from '../src/infrastructure/collectors/claudeUsageCollector';
+import { ClaudeUsageCollector, isClaudeCodeInstalled } from '../src/infrastructure/collectors/claudeUsageCollector';
 import {
   createClaudeUsageCache,
   writeClaudeUsageCache,
 } from '../src/infrastructure/claude/claudeUsage';
 
 describe('ClaudeUsageCollector', () => {
+  it('detects a native Windows installation with a limited editor PATH', () => {
+    expect(isClaudeCodeInstalled('C:\\Windows\\System32', 'win32', 'C:\\Users\\Example',
+      (path) => path === 'C:\\Users\\Example\\.local\\bin\\claude.exe')).toBe(true);
+  });
+
+  it('detects Windows npm shims in PATH and the standard per-user install', () => {
+    expect(isClaudeCodeInstalled('D:\\Node tools;C:\\Windows', 'win32', 'C:\\Users\\Example',
+      (path) => path === 'D:\\Node tools\\claude.cmd')).toBe(true);
+    expect(isClaudeCodeInstalled('', 'win32', 'C:\\Users\\Example',
+      (path) => path === 'C:\\Users\\Example\\AppData\\Roaming\\npm\\claude.cmd')).toBe(true);
+  });
+
+  it('keeps POSIX native discovery and rejects missing installations', () => {
+    expect(isClaudeCodeInstalled('/usr/bin', 'linux', '/home/example',
+      (path) => path === '/home/example/.local/bin/claude')).toBe(true);
+    expect(isClaudeCodeInstalled('/usr/bin', 'darwin', '/Users/example',
+      (path) => path === '/opt/homebrew/bin/claude')).toBe(true);
+    expect(isClaudeCodeInstalled('', 'win32', 'C:\\Users\\Example', () => false)).toBe(false);
+  });
+
+  it('waits for the first provider update after automatic setup without asking for setup again', async () => {
+    const collector = new ClaudeUsageCollector('/missing/claude-usage.json', undefined, undefined,
+      () => true, async () => true);
+    await expect(collector.collect()).resolves.toMatchObject({ state: 'waiting', records: [],
+      message: 'AgentMeter is connected. Usage will appear when Claude Code next updates its status line.' });
+  });
+
   it('returns a bridge-not-installed state when the cache is missing', async () => {
     const collector = new ClaudeUsageCollector(
       '/missing/claude-usage.json',
@@ -36,7 +63,7 @@ describe('ClaudeUsageCollector', () => {
     await expect(collector.collect()).resolves.toMatchObject({
       state: 'setup-required',
       message:
-        'Claude Code was not detected. Install it, sign in, then configure the AgentMeter bridge.',
+        'Claude Code was not detected on this machine. Usage will connect automatically once it is installed and signed in.',
     });
   });
 

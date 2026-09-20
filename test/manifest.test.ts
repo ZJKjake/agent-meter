@@ -31,15 +31,19 @@ describe('release manifest guard', () => {
     expect(errors).toHaveLength(3);
     expect(errors[0]).toContain('zjkjake.agentmeter');
   });
+
+  it.each(['extensionDependencies', 'extensionPack'])('rejects a second download through %s', (field) => {
+    const main = require('../package.json');
+    const lock = require('../package-lock.json');
+    expect(getManifestErrors({ ...main, [field]: ['zjkjake.agentmeter-local'] }, lock))
+      .toEqual([`${field} must be empty. AgentMeter must install as one extension.`]);
+  });
 });
 
-it('declares the UI companion dependency and the execution location of each package', () => {
+it('runs the single package on the desktop without a companion dependency', () => {
   const main = require('../package.json');
-  const local = require('../packages/local/package.json');
-  expect(main.extensionKind).toEqual(['workspace']);
-  expect(main.extensionDependencies).toEqual([`${local.publisher}.${local.name}`]);
-  expect(local.extensionKind).toEqual(['ui']);
-  expect(local.api).toBe('none');
-  expect(local.version).toBe(main.version);
-  expect(local.activationEvents).toContain('onCommand:agentmeter.local.collect.v1');
+  expect(main.extensionKind).toEqual(['ui', 'workspace']);
+  expect(main.extensionDependencies ?? []).toEqual([]);
+  expect(main.extensionPack ?? []).toEqual([]);
+  expect(main.contributes.configuration.properties['agentmeter.cursor.experimentalPersonalUsage.enabled'].default).toBe(true);
 });

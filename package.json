@@ -2,7 +2,7 @@
   "name": "agentmeter",
   "displayName": "AgentMeter",
   "description": "Track Cursor, Claude Code, and Codex usage and remaining quotas in local and SSH workspaces.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "zjkjake",
   "author": "zjkjake",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "theme": "dark"
   },
   "engines": {
-    "vscode": "^1.85.0"
+    "vscode": "^1.93.0"
   },
   "categories": [
     "Other",
@@ -121,11 +121,23 @@
     "configuration": {
       "title": "AgentMeter",
       "properties": {
+        "agentmeter.remote.autoReconnect": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Recover a previously working remote editor connection when its filesystem channel stays canceled across retries. Uses the editor's normal window reload and waits at least ten minutes between automatic reloads. Ordinary provider failures do not reload the window."
+        },
+        "agentmeter.claude.autoConfigure": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Automatically connect Claude Code's status line on the active machine, preserving an existing status-line command. Usage becomes available when Claude Code provides its next status update."
+        },
         "agentmeter.cursor.experimentalPersonalUsage.enabled": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "application",
-          "description": "Opt in to AgentMeter's experimental/private Cursor personal-plan adapter. Reads Cursor's local access token read-only and sends it only to api2.cursor.sh over HTTPS."
+          "description": "Automatically show the signed-in desktop Cursor account's personal-plan usage, including in SSH windows. Uses Cursor's private API; reads the local session read-only and sends it only to api2.cursor.sh over HTTPS. Disable to stop Cursor collection."
         },
         "agentmeter.refreshIntervalMinutes": {
           "type": "number",
@@ -159,7 +171,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.1",
-    "@types/vscode": "^1.85.0",
+    "@types/vscode": "^1.93.0",
     "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.28.2",
     "ovsx": "1.1.1",
@@ -167,9 +179,10 @@
     "vitest": "^3.2.7"
   },
   "extensionKind": [
+    "ui",
     "workspace"
   ],
-  "extensionDependencies": [
-    "zjkjake.agentmeter-local"
-  ]
+  "dependencies": {
+    "fflate": "0.8.3"
+  }
 }

@@ -1,9 +1,7 @@
 import { AiToolId, ProviderSnapshot, UsageRecord } from '../../domain/usage';
 
-export const LOCAL_COLLECT_COMMAND = 'agentmeter.local.collect.v1';
-export const LOCAL_CONFIGURE_COMMAND = 'agentmeter.local.configure.v1';
 const TOOLS: readonly AiToolId[] = ['cursor', 'claude-code', 'codex'];
-const STATES = ['available', 'authentication-required', 'setup-required', 'stale', 'unavailable', 'unsupported'];
+const STATES = ['available', 'authentication-required', 'setup-required', 'waiting', 'stale', 'unavailable', 'unsupported'];
 const UNITS = ['credits', 'messages', 'percent', 'requests', 'tasks', 'tokens'];
 
 type WireRecord = Omit<UsageRecord, 'resetAt' | 'updatedAt'> & {
@@ -13,15 +11,15 @@ type WireRecord = Omit<UsageRecord, 'resetAt' | 'updatedAt'> & {
 
 interface UsageEnvelope {
   version: 1;
-  host: 'local';
+  host: 'local' | 'workspace';
   snapshots: Array<Omit<ProviderSnapshot, 'records' | 'location' | 'locationLabel'> & { records: WireRecord[] }>;
 }
 
 /** The bridge carries an explicit allowlist of usage fields, never raw API responses. */
-export function encodeUsage(snapshots: readonly ProviderSnapshot[]): UsageEnvelope {
+export function encodeUsage(snapshots: readonly ProviderSnapshot[], host: UsageEnvelope['host'] = 'local'): UsageEnvelope {
   return {
     version: 1,
-    host: 'local',
+    host,
     snapshots: snapshots.map((snapshot) => {
       try {
         const wire = {
@@ -45,11 +43,11 @@ export function encodeUsage(snapshots: readonly ProviderSnapshot[]): UsageEnvelo
   };
 }
 
-/** Dates must be explicitly restored after crossing VS Code's command transport. */
-export function decodeUsage(value: unknown): readonly ProviderSnapshot[] {
-  if (!object(value) || value.version !== 1 || value.host !== 'local' ||
+/** Restore dates after crossing the remote worker's JSON transport. */
+export function decodeUsage(value: unknown, host: UsageEnvelope['host'] = 'local'): readonly ProviderSnapshot[] {
+  if (!object(value) || value.version !== 1 || value.host !== host ||
       !Array.isArray(value.snapshots) || value.snapshots.length !== TOOLS.length) {
-    throw new Error('Incompatible AgentMeter desktop connection.');
+    throw new Error('Incompatible AgentMeter usage response.');
   }
   const seen = new Set<string>();
   return value.snapshots.map((snapshot: unknown): ProviderSnapshot => {

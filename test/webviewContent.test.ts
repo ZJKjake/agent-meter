@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getWebviewContent } from '../src/presentation/sidebar/webviewContent';
 import type { DashboardModel, UsageQuotaModel } from '../src/domain/usage';
 import type * as vscode from 'vscode';
@@ -107,10 +107,22 @@ function renderCards(dashboard: DashboardModel): string {
 }
 
 describe('AgentMeter sidebar HTML', () => {
-  it('puts provider status after all usage cards', () => {
+  it('does not ask for setup again while automatically connected Claude waits for usage', () => {
+    const markup = renderCards({ generatedAt: '', cards: [{
+      tool: 'claude-code', name: 'Claude Code', description: 'Test', quotas: [], updatedAt: null,
+      status: 'unknown', providerState: 'waiting', message: 'Waiting for the next status update.',
+      sourceLabel: 'Waiting for usage',
+    }] });
+    expect(markup).toContain('Waiting for usage');
+    expect(markup).toContain('Waiting for the next status update.');
+    expect(markup).not.toContain('provider-action');
+  });
+
+  it('shows usage without the redundant provider status section', () => {
     const html = getWebviewContent(WEBVIEW, { cards: [], generatedAt: '' }, 'logo.png');
-    expect(html.indexOf('id="cards"')).toBeLessThan(html.indexOf('id="overview-label"'));
-    expect(html.indexOf('</main>')).toBeLessThan(html.indexOf('<section class="overview"'));
+    expect(html).toContain('id="cards"');
+    expect(html).not.toContain('Provider status');
+    expect(html).not.toContain('id="overview-label"');
   });
 
   it('keeps historical quota visible without counting it as connected and recovers in the same page', () => {
@@ -123,7 +135,6 @@ describe('AgentMeter sidebar HTML', () => {
       }],
     };
     const sidebar = renderSidebar(connected);
-    expect(sidebar.overview).toBe('All providers reporting');
     sidebar.update({ ...connected, cards: [{ ...connected.cards[0],
       isPreviousReading: true, providerState: 'stale',
       message: 'Last known usage. Reconnecting.',
@@ -131,12 +142,8 @@ describe('AgentMeter sidebar HTML', () => {
     expect(sidebar.markup).toContain('93');
     expect(sidebar.markup).toContain('Last known');
     expect(sidebar.markup).not.toContain('provider-action');
-    expect(sidebar.overview).toBe('0 of 1 providers reporting');
-    expect(sidebar.meta).toContain('Retrying automatically');
     sidebar.update(connected);
-    expect(sidebar.overview).toBe('All providers reporting');
     expect(sidebar.markup).not.toContain('Last known');
-    expect(sidebar.meta).not.toContain('Retrying');
   });
   it('serializes remaining usage safely and includes onboarding actions', () => {
     const dashboard: DashboardModel = {
@@ -174,7 +181,7 @@ describe('AgentMeter sidebar HTML', () => {
       'vscode-webview://agentmeter/media/icon.png',
     );
 
-    expect(html).toContain('Set up providers');
+    expect(html).toContain('provider-action');
     expect(html).toContain('Your remaining AI quota, in one clean view.');
     expect(html).toContain('class="metric-value"');
     expect(html).toContain('class="provider-mark ');
@@ -203,7 +210,7 @@ describe('AgentMeter sidebar HTML', () => {
       'vscode-webview://agentmeter/media/icon.png',
     );
 
-    expect(html).toContain('Checking providers…');
+    expect(renderCards({ cards: [], generatedAt: '' })).toContain('skeleton-card');
     expect(html).toContain('renderSkeletons');
     expect(html).not.toContain('No usage data available yet.');
   });
@@ -400,9 +407,11 @@ describe('AgentMeter sidebar HTML', () => {
   });
 
   it('shows time left in the window and keeps the exact reset on hover', () => {
-    const markup = renderCards(codexCard(100));
-
-    expect(markup).toMatch(/title="Resets [A-Z][a-z]{2} \d+, [^"]+">Resets in \d+d</);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-09-05T06:39:05Z').getTime());
+    try {
+      const markup = renderCards(codexCard(100));
+      expect(markup).toMatch(/title="Resets [A-Z][a-z]{2} \d+, [^"]+">Resets in 7d</);
+    } finally { clock.mockRestore(); }
   });
 
   it('does not add a pool heading when a provider reports a single pool', () => {
