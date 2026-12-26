@@ -65,15 +65,45 @@ describe('native Windows collector startup', () => {
           child.once('exit', (code) => { if (!output.includes('633;P;Cwd=')) { finish(new Error(`Windows launcher exited before metadata: ${code}`)); } });
         });
         expect(await readFile(join(directory, 'owner'), 'utf8')).toBe(request.id);
-        const aclScript = [
-          '$a = Get-Acl -LiteralPath $env:AGENTMETER_NATIVE_DIRECTORY',
-          '$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
-          '$rules = @($a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))',
-          '[pscustomobject]@{ protected = $a.AreAccessRulesProtected; owner = ($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $sid); private = (@($rules | Where-Object { $_.IdentityReference.Value -ne $sid -or $_.AccessControlType -ne "Allow" }).Count -eq 0); rules = $rules.Count } | ConvertTo-Json -Compress',
-        ].join('; ');
+        // Read the actual directory ACL using each runtime's .NET API. Report
+        // the failing step without writing a local path or account SID to CI.
+        const aclScript = `
+$ErrorActionPreference = 'Stop'
+$step = 'read directory permissions'
+try {
+  $directory = $env:AGENTMETER_NATIVE_DIRECTORY
+  if ($PSVersionTable.PSEdition -eq 'Core') {
+    $acl = [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($directory))
+  } else {
+    $acl = [IO.Directory]::GetAccessControl($directory)
+  }
+  $step = 'check owner'
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+  $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+  $step = 'check access rules'
+  $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+  $onlyOwner = $true
+  foreach ($rule in $rules) {
+    if ($rule.IdentityReference.Value -ne $sid.Value -or $rule.AccessControlType -ne 'Allow') {
+      $onlyOwner = $false
+    }
+  }
+  $step = 'report permissions'
+  ConvertTo-Json -Compress -InputObject @{
+    protected = $acl.AreAccessRulesProtected
+    owner = ($owner.Value -eq $sid.Value)
+    private = $onlyOwner
+    rules = $rules.Count
+  }
+} catch {
+  [Console]::Error.WriteLine($step + ': ' + $_.Exception.GetType().Name)
+  exit 1
+}
+`;
         const acl = spawnSync(executable!, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(aclScript, 'utf16le').toString('base64')],
           { encoding: 'utf8', windowsHide: true, timeout: 10_000, env: { ...process.env, AGENTMETER_NATIVE_DIRECTORY: directory } });
-        expect(acl.status).toBe(0);
+        if (acl.error) { throw acl.error; }
+        expect(acl.status, `${name} permission check failed: ${acl.stderr.trim()}`).toBe(0);
         expect(JSON.parse(acl.stdout.trim())).toEqual({ protected: true, owner: true, private: true, rules: 1 });
         await writeFile(join(directory, 'worker.cjs'), source);
         await writeFile(join(directory, 'request.json'), JSON.stringify({ request,
