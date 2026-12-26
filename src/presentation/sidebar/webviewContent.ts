@@ -1,6 +1,7 @@
 import type * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
 import { DashboardModel } from '../../domain/usage';
+import { formatRemaining } from '../../domain/quota';
 
 export function getWebviewContent(
   webview: vscode.Webview,
@@ -52,7 +53,6 @@ export function getWebviewContent(
 
     .topbar,
     .brand,
-    .overview-top,
     .provider-header,
     .provider-identity,
     .metric-row,
@@ -63,7 +63,6 @@ export function getWebviewContent(
     }
 
     .topbar,
-    .overview-top,
     .provider-header,
     .metric-row,
     .quota-heading,
@@ -91,8 +90,7 @@ export function getWebviewContent(
       width: 30px;
     }
 
-    .eyebrow,
-    .section-label {
+    .eyebrow {
       color: var(--vscode-descriptionForeground);
       font-size: 9px;
       font-weight: 700;
@@ -106,11 +104,23 @@ export function getWebviewContent(
       margin: 1px 0 0;
     }
 
-    .intro {
-      color: var(--vscode-descriptionForeground);
-      font-size: 11px;
-      margin: 10px 0 14px;
+    .toolbar {
+      display: flex;
+      gap: 5px;
     }
+
+    .topbar { margin-bottom: 14px; }
+    .brand img { box-shadow: none; }
+    .footer-actions { margin-top: 12px; text-align: center; }
+    .link {
+      font-size: 11px;
+      background: transparent;
+      color: var(--vscode-textLink-foreground);
+      border: 0;
+      padding: 5px;
+      cursor: pointer;
+    }
+    .link:hover { text-decoration: underline; }
 
     .refresh-button {
       align-items: center;
@@ -145,32 +155,6 @@ export function getWebviewContent(
       animation: spin 850ms linear infinite;
     }
 
-    .overview {
-      background: var(--vscode-editor-inactiveSelectionBackground);
-      border: 1px solid var(--vscode-widget-border);
-      border-left: 2px solid var(--vscode-textLink-foreground);
-      border-radius: 9px;
-      margin-top: 12px;
-      padding: 12px;
-    }
-
-    .overview-top {
-      align-items: flex-end;
-      gap: 10px;
-    }
-
-    .overview-value {
-      font-size: 14px;
-      font-weight: 650;
-      margin-top: 3px;
-    }
-
-    .overview-meta {
-      color: var(--vscode-descriptionForeground);
-      font-size: 10px;
-      margin-top: 7px;
-    }
-
     .primary-button,
     .secondary-button {
       border-radius: 5px;
@@ -201,6 +185,7 @@ export function getWebviewContent(
 
     .cards {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 10px;
     }
 
@@ -213,7 +198,8 @@ export function getWebviewContent(
     }
 
     .provider-header {
-      align-items: flex-start;
+      flex-wrap: wrap;
+      align-items: center;
       gap: 8px;
     }
 
@@ -264,7 +250,7 @@ export function getWebviewContent(
       color: var(--vscode-descriptionForeground);
       display: inline-flex;
       flex: 0 0 auto;
-      font-size: 9px;
+      font-size: 10px;
       gap: 5px;
       line-height: 1;
       padding: 4px 6px;
@@ -309,7 +295,7 @@ export function getWebviewContent(
     }
 
     .metric-value {
-      font-size: 30px;
+      font-size: 25px;
       font-variant-numeric: tabular-nums;
       font-weight: 700;
       letter-spacing: -0.045em;
@@ -344,7 +330,8 @@ export function getWebviewContent(
     }
 
     .quota-name {
-      color: var(--vscode-descriptionForeground);
+      overflow-wrap: anywhere;
+      color: var(--vscode-foreground);
     }
 
     .quota-percent {
@@ -406,7 +393,7 @@ export function getWebviewContent(
 
     .progress-bar.unknown {
       background: var(--vscode-descriptionForeground);
-      width: 32%;
+      width: 0;
     }
 
     .quota-detail {
@@ -457,12 +444,6 @@ export function getWebviewContent(
     .empty-provider {
       padding: 16px 0 4px;
       text-align: center;
-    }
-
-    .empty-metric {
-      color: var(--vscode-descriptionForeground);
-      font-size: 30px;
-      line-height: 1;
     }
 
     .empty-label {
@@ -566,20 +547,48 @@ export function getWebviewContent(
       50% { opacity: 0.9; }
     }
 
-    @media (max-width: 235px) {
-      .provider-header,
-      .overview-top {
-        align-items: flex-start;
-        flex-direction: column;
-      }
-
-      .provider-state {
-        margin-left: 37px;
-      }
-
-      .secondary-button {
-        width: 100%;
-      }
+    .primary-quota .quota-heading { margin: 0; }
+    .label-stack { min-width: 0; display: grid; gap: 2px; }
+    .label-stack .reset-label { text-align: left; padding: 0; }
+    .metric-row { align-items: center; }
+    .metric-value { white-space: nowrap; }
+    .quota-percent { white-space: nowrap; }
+    .metric-row, .quota-heading { font-size: 12px; }
+    .reset-label, .card-footer, .empty-label, .quota-meta, .provider-note { font-size: 11px; }
+    .quota-meta { margin-top: 3px; }
+    .card-footer { flex-wrap: wrap; gap: 4px 10px; }
+    .card { overflow-wrap: anywhere; }
+    .quota-block.attention .metric-value,
+    .quota-block.attention .quota-percent { color: var(--vscode-editorWarning-foreground); }
+    .quota-block.exhausted .metric-value,
+    .quota-block.exhausted .quota-percent { color: var(--vscode-errorForeground); }
+    .quota-block.expired { color: var(--vscode-descriptionForeground); }
+    .quota-block.expired .progress-bar { background: var(--vscode-descriptionForeground); }
+    .pace { font-size: 11px; margin-top: 8px; color: var(--vscode-descriptionForeground); }
+    .progress-bar[data-remaining]:not([data-remaining="0"]) { min-width: 1px; }
+    .compact .card { padding: 10px 11px; border-radius: 8px; }
+    .compact .provider-mark { height: 22px; width: 22px; border: none; }
+    .compact .provider-mark svg { width: 18px; height: 18px; }
+    .compact .provider-identity { gap: 5px; }
+    .compact .tool-description, .compact .metric-unit { display: none; }
+    .compact .primary-quota { margin-top: 8px; }
+    .compact .progress-track { height: 6px; border: 0; }
+    .compact .metric-value { font-size: 19px; letter-spacing: -0.02em; }
+    .compact .metric-row { margin-bottom: 4px; }
+    .compact .quota-heading { margin-bottom: 4px; }
+    .compact .secondary-quotas { margin: 0; padding: 0; border: none; }
+    .compact .card-footer { border: 0; padding: 0; margin-top: 8px; font-size: 10px; }
+    .compact .empty-provider { padding: 5px 0 0; text-align: left; }
+    .compact .empty-label { margin: 4px 0 8px; }
+    .compact .quota-percent { font-size: 13px; }
+    .compact .provider-state { padding: 3px 6px; }
+    @media (max-width: 250px) {
+      .brand-logo { display: none; }
+      .eyebrow { font-size: 8px; letter-spacing: 0.04em; }
+      body { padding: 10px 7px; }
+      h1 { font-size: 15px; }
+      .topbar, .metric-row, .quota-heading { flex-wrap: wrap; gap: 5px; }
+      .card-footer { font-size: 10px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -599,27 +608,37 @@ export function getWebviewContent(
     <div class="brand">
       <img class="brand-logo" src="${escapedLogoUri}" alt="">
       <div>
-        <div class="eyebrow">Usage dashboard</div>
+        <div class="eyebrow">Remaining quotas</div>
         <h1>AgentMeter</h1>
       </div>
     </div>
+    <div class="toolbar">
+    <button class="refresh-button" id="customize" type="button" aria-label="Customize dashboard" title="Customize dashboard">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2 5h2m4 0h6M2 11h6m4 0h2"/><circle cx="6" cy="5" r="2"/><circle cx="10" cy="11" r="2"/></svg>
+    </button>
     <button class="refresh-button" id="refresh-button" type="button" aria-label="Refresh usage" title="Refresh usage">
       <span class="refresh-icon" aria-hidden="true">↻</span>
     </button>
+    </div>
   </header>
-
-  <p class="intro">Your remaining AI quota, in one clean view.</p>
 
   <main>
     <h2 class="sr-only">Remaining AI quota by provider</h2>
     <div class="cards" id="cards" aria-live="polite"></div>
   </main>
 
-  <p class="privacy-note">Percentages always mean remaining quota and are never combined. Credentials stay with each provider.</p>
+  <footer class="footer-actions">
+    <button type="button" id="diagnostics" class="link">Diagnostics</button>
+    <button type="button" id="configure-providers" class="link">Manage providers</button>
+  </footer>
 
   <script id="dashboard-data" type="application/json" nonce="${nonce}">${serializedDashboard}</script>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
+    const formatRemaining = ${formatRemaining.toString()};
+    for (const [id, command] of [['customize', 'customize'], ['diagnostics', 'diagnostics'], ['configure-providers', 'configureProviders']]) {
+      document.getElementById(id)?.addEventListener('click', () => vscode.postMessage({command}));
+    }
     const cardsElement = document.getElementById('cards');
     const refreshButton = document.getElementById('refresh-button');
     const initialDataElement = document.getElementById('dashboard-data');
@@ -669,7 +688,7 @@ export function getWebviewContent(
 
       const remainingMinutes = Math.floor((date.getTime() - Date.now()) / 60000);
       if (remainingMinutes <= 0) {
-        return 'Resets now';
+        return date.getTime() <= Date.now() ? 'Reset passed' : 'Resets in under 1m';
       }
       if (remainingMinutes < 60) {
         return 'Resets in ' + remainingMinutes + 'm';
@@ -697,7 +716,7 @@ export function getWebviewContent(
       // The countdown is the readable value; the exact timestamp stays
       // reachable on hover rather than competing for sidebar width.
       return '<span' + (className ? ' class="' + className + '"' : '') +
-        ' title="' + escapeHtml(formatResetDate(quota.resetAt)) + '">' +
+        ' data-reset="' + escapeHtml(quota.resetAt || '') + '" title="' + escapeHtml(formatResetDate(quota.resetAt)) + '">' +
         escapeHtml(formatResetCountdown(quota.resetAt)) +
       '</span>';
     }
@@ -782,7 +801,7 @@ export function getWebviewContent(
 
     function getProviderActionLabel(tool, state) {
       if (state === 'authentication-required') {
-        return tool === 'codex' ? 'View sign-in help' : 'Sign in';
+        return 'Sign-in help';
       }
 
       return tool === 'cursor'
@@ -794,9 +813,10 @@ export function getWebviewContent(
 
     function getProgressMarkup(card, quota) {
       const remainingPercentage = getRemainingPercentage(quota);
+      const label = escapeHtml(card.name + ' ' + formatQuotaLabel(quota) + ' remaining quota' + (quota.isStale ? ' (stale)' : ''));
       const statusClass = quota.status === 'healthy' ? '' : ' ' + escapeHtml(quota.status);
       if (remainingPercentage === null) {
-        return '<div class="progress-track indeterminate" role="progressbar" aria-label="' + escapeHtml(card.name) + ' remaining quota unavailable">' +
+        return '<div class="progress-track indeterminate" role="progressbar" aria-label="' + label + ' unavailable">' +
           '<div class="progress-bar unknown"></div>' +
         '</div>';
       }
@@ -806,7 +826,7 @@ export function getWebviewContent(
       // and, being a block element, fills its whole track, so every quota
       // reads as full. The width travels as data instead and is applied
       // through the CSSOM below, which the policy does allow.
-      return '<div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + remainingPercentage + '" aria-label="' + escapeHtml(card.name) + ' remaining quota">' +
+      return '<div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + remainingPercentage + '" aria-label="' + label + '">' +
         '<div class="progress-bar' + statusClass + '" data-remaining="' + remainingPercentage + '"></div>' +
       '</div>';
     }
@@ -819,13 +839,16 @@ export function getWebviewContent(
     }
 
     function formatQuotaLabel(quota) {
+      if (dashboard.compact && quota.scopeLabel && quota.periodLabel === 'Billing cycle') {
+        return quota.scopeLabel.replace(/ pool$/, '');
+      }
       return quota.scopeLabel
         ? quota.scopeLabel + ' · ' + quota.periodLabel
         : quota.periodLabel;
     }
 
     function getHeadlineQuota(quotas) {
-      return quotas.filter(function(quota) { return quota.isHeadline; })[0] || quotas[0];
+      return quotas.find(q => q.isHeadline && !q.isStale) || quotas.find(q => !q.isStale);
     }
 
     /**
@@ -864,27 +887,21 @@ export function getWebviewContent(
       return formatNumber(quota.remaining) + formatUnit(quota.unit) + ' left of ' + formatLimit(quota.limit) + formatUnit(quota.unit);
     }
 
-    function renderPrimaryQuota(card, quota) {
-      const remainingPercentage = getRemainingPercentage(quota);
-      const quotaDetail = getQuotaDetail(quota);
-      const metricValue = quota.remaining === 'unlimited'
-        ? '∞'
-        : remainingPercentage === null
-          ? '—'
-          : formatNumber(remainingPercentage) + '%';
-      const metricUnit = quota.remaining === 'unlimited' ? 'available' : 'remaining';
+    function blockClass(quota) {
+      return 'quota-block ' + (quota.isStale ? 'expired' : escapeHtml(quota.status));
+    }
 
-      return '<section class="primary-quota">' +
+    function renderPrimaryQuota(card, quota) {
+      const quotaDetail = getQuotaDetail(quota);
+      const value = quota.remaining === 'unlimited' ? '∞' : escapeHtml(formatRemaining(getRemainingPercentage(quota)));
+      return '<section class="primary-quota ' + blockClass(quota) + '">' +
         '<div class="metric-row">' +
-          '<div class="metric">' +
-            '<span class="metric-value">' + metricValue + '</span>' +
-            '<span class="metric-unit">' + metricUnit + '</span>' +
+          '<div class="label-stack">' +
+            '<span class="quota-name">' + escapeHtml(formatQuotaLabel(quota)) + '</span>' +
+            renderResetLabel('reset-label', quota) +
           '</div>' +
-          renderResetLabel('reset-label', quota) +
-        '</div>' +
-        '<div class="quota-heading">' +
-          '<span class="quota-name">' + escapeHtml(formatQuotaLabel(quota)) + renderStaleBadge(quota) + '</span>' +
-          '<span class="quota-percent">' + (remainingPercentage === null ? '—' : formatNumber(remainingPercentage) + '% left') + '</span>' +
+          '<div class="metric"><span class="metric-value">' + value + '</span>' +
+            '<span class="metric-unit">left</span></div>' +
         '</div>' +
         getProgressMarkup(card, quota) +
         (quotaDetail ? '<div class="quota-detail">' + quotaDetail + '</div>' : '') +
@@ -903,10 +920,10 @@ export function getWebviewContent(
         meta.push(renderResetLabel('', quota));
       }
 
-      return '<div class="secondary-quota">' +
+      return '<div class="secondary-quota ' + blockClass(quota) + '">' +
         '<div class="quota-heading">' +
           '<span class="quota-name">' + escapeHtml(label) + renderStaleBadge(quota) + '</span>' +
-          '<span class="quota-percent">' + (remainingPercentage === null ? '—' : formatNumber(remainingPercentage) + '% left') + '</span>' +
+          '<span class="quota-percent">' + escapeHtml(formatRemaining(remainingPercentage)) + (dashboard.compact || remainingPercentage === null ? '' : ' left') + '</span>' +
         '</div>' +
         getProgressMarkup(card, quota) +
         (meta.length ? '<div class="quota-meta">' + meta.join('') + '</div>' : '') +
@@ -950,6 +967,9 @@ export function getWebviewContent(
     }
 
     function renderProviderCard(card) {
+      if (card.loading) {
+        return '<article class="card"><strong>' + escapeHtml(card.name) + '</strong><div class="skeleton-track"></div><span class="sr-only">Checking usage</span></article>';
+      }
       const quotas = card.quotas || [];
       const hasUsage = quotas.length > 0;
       const isCurrent = card.providerState === 'available' || card.providerState === 'mock';
@@ -959,29 +979,29 @@ export function getWebviewContent(
         return quota !== headlineQuota;
       });
       const primaryQuotaMarkup = headlineQuota ? renderPrimaryQuota(card, headlineQuota) : '';
-      const hideRepeatedReset = sharesOneResetTime(card.quotas);
+      const hideRepeatedReset = headlineQuota && sharesOneResetTime(card.quotas);
       const secondaryQuotaMarkup = supportingQuotas.length
         ? '<div class="secondary-quotas">' + groupQuotasByScope(supportingQuotas).map(function(group) {
             return renderQuotaGroup(card, group, hideRepeatedReset);
           }).join('') + '</div>'
         : '';
-      const noteMarkup = card.message && isReporting
-        ? '<div class="provider-note">' + escapeHtml(card.message) + '</div>'
-        : '';
-      const unavailableMarkup = hasUsage
-        ? ''
-        : '<div class="empty-provider">' +
-            '<div class="empty-metric" aria-hidden="true">—</div>' +
-            '<div class="empty-label">' + escapeHtml(card.message || 'Usage is not available for this provider yet.') + '</div>' +
-            (card.providerState === 'waiting' ? '' : '<button class="primary-button provider-action" type="button" data-provider="' + escapeHtml(card.tool) + '">' +
-              escapeHtml(getProviderActionLabel(card.tool, card.providerState)) +
-            '</button>') +
-          '</div>';
-      const staleActionMarkup = card.providerState === 'stale' && !card.isPreviousReading
-        ? '<button class="secondary-button provider-action" type="button" data-provider="' + escapeHtml(card.tool) + '">' +
-            escapeHtml(getProviderActionLabel(card.tool, card.providerState)) +
-          '</button>'
-        : '';
+      const noteMarkup = hasUsage && card.message && isReporting
+        ? '<div class="provider-note">' + escapeHtml(card.message) + '</div>' : '';
+      const retry = card.providerState === 'unavailable' ||
+        card.providerState === 'stale' || isCurrent || (card.tool === 'cursor' && card.providerState === 'unsupported');
+      const signIn = card.tool === 'cursor' && card.providerState === 'authentication-required';
+      const command = signIn ? 'cursorSignIn' : retry ? 'refresh' : 'configureProvider';
+      const action = retry ? 'Check again' : getProviderActionLabel(card.tool, card.providerState);
+      const unavailableMarkup = hasUsage ? '' : '<div class="empty-provider">' +
+        '<div class="empty-label">' + escapeHtml(card.message || 'No quota reported yet.') + '</div>' +
+        (card.providerState === 'waiting' ? '' :
+          '<button class="primary-button provider-action" type="button" data-action="' + command + '" data-provider="' +
+          escapeHtml(card.tool) + '">' + escapeHtml(action) + '</button>') + '</div>';
+      const timestamp = card.updatedAt || card.checkedAt || '';
+      const location = hasUsage ? card.sourceLabel : card.locationLabel || 'This computer';
+      const updated = card.updatedAt ? formatUpdatedDate(timestamp) : formatUpdatedDate(timestamp).replace('Updated', 'Checked');
+      const label = card.isPreviousReading ? 'Last known' :
+        card.providerState === 'stale' && hasUsage ? 'Awaiting update' : getProviderStateLabel(card.providerState);
 
       return '<article class="card">' +
         '<div class="provider-header">' +
@@ -994,17 +1014,18 @@ export function getWebviewContent(
           '</div>' +
           '<span class="provider-state ' + escapeHtml(card.providerState) + '">' +
             '<span class="state-dot" aria-hidden="true"></span>' +
-            escapeHtml(card.isPreviousReading ? 'Last known' : getProviderStateLabel(card.providerState)) +
+            escapeHtml(label) +
           '</span>' +
         '</div>' +
         primaryQuotaMarkup +
         secondaryQuotaMarkup +
         unavailableMarkup +
         noteMarkup +
-        staleActionMarkup +
+        (card.pace ? '<div class="pace">' + escapeHtml(card.pace) + '</div>' : '') +
         '<div class="card-footer">' +
-          '<span>' + escapeHtml(card.sourceLabel) + '</span>' +
-          '<span>' + formatUpdatedDate(card.updatedAt) + '</span>' +
+          '<span>' + escapeHtml(location) + '</span>' +
+          '<span data-time="' + escapeHtml(timestamp) + '" data-checked="' + !card.updatedAt + '" title="' +
+            escapeHtml(timestamp ? new Date(timestamp).toLocaleString() : '') + '">' + escapeHtml(updated) + '</span>' +
         '</div>' +
       '</article>';
     }
@@ -1018,6 +1039,7 @@ export function getWebviewContent(
     function render(nextDashboard) {
       dashboard = nextDashboard;
       const cards = dashboard.cards || [];
+      cardsElement.classList.toggle('compact', Boolean(dashboard.compact));
 
       if (!cards.length && !dashboard.generatedAt) {
         cardsElement.innerHTML = renderSkeletons();
@@ -1027,9 +1049,9 @@ export function getWebviewContent(
 
       cardsElement.innerHTML = cards.length
         ? cards.map(renderProviderCard).join('')
-        : '<div class="empty-state">No providers were found. Use setup to connect one.</div>';
+        : '<div class="empty-state">No visible providers. Use Customize dashboard to show them.</div>';
       applyProgressWidths();
-      setRefreshing(false);
+      setRefreshing(Boolean(dashboard.refreshing));
     }
 
     function requestRefresh() {
@@ -1045,7 +1067,9 @@ export function getWebviewContent(
         : null;
       const provider = actionTarget && actionTarget.getAttribute('data-provider');
       if (provider) {
-        vscode.postMessage({ command: 'configureProvider', provider: provider });
+        const command = actionTarget.getAttribute('data-action');
+        if (command === 'refresh') { setRefreshing(true); }
+        vscode.postMessage({ command, provider });
         return;
       }
 
@@ -1072,6 +1096,16 @@ export function getWebviewContent(
       }
     });
 
+    // Update only the text, preserving focus and avoiding provider requests.
+    window.setInterval?.(() => {
+      for (const el of cardsElement.querySelectorAll('[data-reset]')) {
+        el.textContent = formatResetCountdown(el.dataset.reset);
+      }
+      for (const el of cardsElement.querySelectorAll('[data-time]')) {
+        const label = formatUpdatedDate(el.dataset.time);
+        el.textContent = el.dataset.checked === 'true' ? label.replace('Updated', 'Checked') : label;
+      }
+    }, 60000);
     render(dashboard);
     // Collection can finish before this document's message listener exists.
     // Ask the host to replay its latest snapshot after the page is ready.

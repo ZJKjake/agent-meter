@@ -83,7 +83,7 @@ describe('Claude statusline usage', () => {
           transcript_path: '/private/project/secret.jsonl',
           session_id: 'secret-session-id',
           rate_limits: {
-            five_hour: { used_percentage: 23.5, resets_at: 1_738_425_600 },
+            five_hour: { used_percentage: 23.5, resets_at: 1_800_000_000 },
           },
         }),
         cachePath,
@@ -93,7 +93,7 @@ describe('Claude statusline usage', () => {
       const contents = await readFile(cachePath, 'utf8');
       const parsed = JSON.parse(contents) as Record<string, unknown>;
 
-      expect(output).toBe('AgentMeter Claude | 5h: 76% left');
+      expect(output).toBe('AgentMeter Claude | 5h 77% left');
       expect(parsed).toMatchObject({
         version: 1,
         provider: 'claude-code',

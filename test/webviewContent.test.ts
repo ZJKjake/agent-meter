@@ -182,7 +182,7 @@ describe('AgentMeter sidebar HTML', () => {
     );
 
     expect(html).toContain('provider-action');
-    expect(html).toContain('Your remaining AI quota, in one clean view.');
+    expect(html).toContain('Remaining quotas');
     expect(html).toContain('class="metric-value"');
     expect(html).toContain('class="provider-mark ');
     expect(html).toContain('class="brand-logo"');
@@ -296,6 +296,7 @@ describe('AgentMeter sidebar HTML', () => {
     // The note block is styled like a call-out, so a working provider must
     // not carry one. The footer already names where the numbers came from.
     expect(markup).not.toContain('provider-note');
+    expect(markup.match(/81%/g)).toHaveLength(1);
     expect(markup).toContain('Cursor API');
     // Cursor bills every pool on one cycle, so one countdown covers the card.
     expect(markup.match(/title="Resets /g)).toHaveLength(1);
@@ -362,7 +363,8 @@ describe('AgentMeter sidebar HTML', () => {
 
     expect(markup).toContain('<div class="quota-scope">GPT-5.3-Codex-Spark</div>');
     expect(markup.match(/class="quota-scope"/g)).toHaveLength(1);
-    expect(markup.match(/1-week window/g)).toHaveLength(2);
+    expect(markup.match(/>1-week window</g)).toHaveLength(2);
+    expect(markup.match(/aria-label="Codex [^"]*1-week window remaining quota"/g)).toHaveLength(2);
     expect(markup).toContain('12% left');
   });
 
@@ -492,4 +494,21 @@ it('renders one setup action for the active provider without a host selector', (
   const { markup } = renderSidebar(dashboard);
   expect(markup.match(/data-provider="claude-code"/g)).toHaveLength(1);
   expect(markup).not.toContain('data-location=');
+});
+
+it('shows a single action and explanation with no duplicate usage in compact mode', () => {
+  const card = {
+    tool: 'claude-code' as const, name:'Claude Code', description:'Test',
+    quotas:[], updatedAt:null, checkedAt: new Date().toISOString(), message:'Open Claude Code.',
+    providerState:'stale' as const, status:'unknown' as const, sourceLabel:'Stale',
+  };
+  const markup = renderCards({compact:true,generatedAt:card.checkedAt,cards:[card]});
+  expect(markup.match(/Open Claude Code\./g)).toHaveLength(1);
+  expect(markup.match(/data-provider="claude-code"/g)).toHaveLength(1);
+  expect(markup).toContain('Checked just now');
+  const active = renderCards({compact:true,generatedAt:card.checkedAt,cards:[
+    {...card, providerState:'available', quotas:[quota({remainingPercentage:0.4, isHeadline:true})]},
+  ]});
+  expect(active.match(/&lt;1%/g)).toHaveLength(1);
+  expect(active).toContain('data-remaining="0.4"');
 });

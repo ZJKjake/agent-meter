@@ -1,26 +1,46 @@
 # AgentMeter
 
-> Version 0.1.5 packages AgentMeter as one extension, with no companion required.
-> See Validation and compatibility below for the environments tested so far.
+**0.1.6** adds independent provider refreshes, compact cards, profile-specific
+Claude usage, and customizable status bar quotas. Install one extension on your
+desktop to use it in both local and SSH windows.
 
 AgentMeter shows your **remaining** Cursor, Claude Code, and Codex quotas in
 VS Code and Cursor, across local and SSH workspaces. It never combines unrelated
 provider limits into one misleading score.
 
-The compact status bar looks like:
+A typical status bar shows the tightest current limit for each active provider.
 
 ```text
-◌ AgentMeter · Cursor 81% · Claude Code 32% · Codex 75%
+◌ AgentMeter · Cursor 81% · Claude Code 32% (5-hour) · Codex 75%
 ```
 
-The sidebar shows full provider names, every available quota window, reset
-times, data sources, provider states, and last-updated timestamps.
-Usage refreshes every five minutes by default and whenever the editor regains
-focus. The interval can be changed in AgentMeter settings. Temporary collection
-failures are retried every 30 seconds while the extension host is running.
+Click the status bar to open the dashboard. Results appear independently.
+AgentMeter checks all providers every five minutes by default. Focus changes
+trigger a refresh with a 15-second cooldown. Waiting and temporarily unavailable
+providers retry after 30 seconds, then 1, 2 and 4 minutes, bounded by the
+regular refresh schedule. Local Claude cache changes trigger a separate check.
 
-The dashboard focuses on usage cards. Each provider shows its own state when
-attention is needed; the redundant Provider status section has been removed.
+### Customize the dashboard
+
+Use the sliders button or **AgentMeter: Customize Dashboard**. All preferences
+apply across workspaces.
+
+| Setting | Effect |
+| --- | --- |
+| `compact` | Compact cards by default. Turn off for larger text and fuller labels. |
+| `pinnedProvider` / `hiddenProviders` | Pin a provider or hide selected cards and alerts. Hiding changes the display only. |
+| `statusBar.activeOnly` | Show only providers with unexpired readings by default. |
+| `statusBar.providers` | Pick the tools shown in the status bar. |
+| `statusBar.cursor`, `statusBar.claude-code`, `statusBar.codex` | Prefer a pool or window. If unavailable, show the tightest current limit. |
+| `lowQuotaThreshold` | Set a remaining percentage from 1 to 100 for a low-quota alert. Zero turns alerts off. |
+| `showPace` | Enable an estimate of percentage points consumed per hour and whether the current pace could exhaust the quota before reset. Off by default. |
+
+Settings use the `agentmeter.` prefix in settings.json. Estimates use at least
+three distinct readings spanning ten minutes within the last hour, in the same
+quota window. They assume a steady pace. History stays in this editor window's
+memory. **Diagnostics** shows where each provider was checked, its status and
+the check time. Select a provider to retry it individually.
+
 During a temporary failure, a recent reading stays visible for up to 30 minutes
 in the same window, explicitly labeled **Last known** with its original timestamp.
 It describes the previous connection, not a confirmed current account reading.
@@ -51,10 +71,10 @@ integrations display `—` rather than zero or a guessed value.
 
 Install **AgentMeter** once. The editor places the dashboard on your desktop.
 An existing SSH installation can move the same package to the desktop
-without downloading a companion extension. Local collectors run there. In a remote window, AgentMeter sends its bundled collector through
-the editor's existing terminal connection and reads the sanitized result through
-the editor's filesystem API. The short-lived collector runs in a hidden terminal;
-it requires no second extension, additional SSH login, or forwarded port.
+without downloading a companion extension. Local collectors run there. In a remote window, AgentMeter runs independent provider checks through
+the editor's existing terminal connection and reads the sanitized results through
+the editor's filesystem API. Each short-lived check uses a hidden terminal and
+requires no second extension, additional SSH login, or forwarded port.
 
 - **Cursor** always uses the desktop Cursor session, including in remote windows.
 - **Claude Code and Codex** use the account on the active workspace machine:
@@ -75,6 +95,10 @@ limits generally arrive after the first API response in an eligible session.
 Browser-only editors without a local Node extension host cannot run this extension.
 
 ### Validation and compatibility
+
+For 0.1.6, automated checks cover quota expiry, partial responses, selective
+refreshes, profile separation and reversible setup. The following editor and
+SSH results are specific to the **previous 0.1.5 release**.
 
 The 0.1.5 runtime passed installed-package checks on 2026-09-16 in macOS
 Cursor 3.19.13:
@@ -152,40 +176,23 @@ normalized value is used by the status bar, sidebar progress bars, tooltips,
 and provider details. The sidebar can still display multiple independent
 windows; AgentMeter does not average them.
 
-How many bars a provider shows depends on what it meters, and each bar is
-labeled with whatever distinguishes it from its siblings.
+Cursor displays the separate pools it reports. The combined total is a
+fallback only when neither pool is available. Codex displays the current
+general-plan windows, which can vary by account. If only a model-specific
+limit is supplied, the overall figure stays blank. Claude Code displays the
+current five-hour and seven-day windows when supplied.
 
-Cursor splits one window across two pools, so it shows the Cursor Models and
-Other Models pools, labeled by pool. Codex meters one pool over its reported
-windows, labeled by window; plans currently expose a single weekly window, and
-a second appears on its own if Codex starts reporting one.
+By default the tightest current quota leads. The status bar names the selected
+window when several durations are present. Percentages are rounded for display.
+A positive balance below 1% appears as **<1%**. Only a true zero triggers an
+exhaustion warning. The warning color reflects the tightest live limit even
+when you have selected a different status bar window.
 
-Claude Code meters one pool over a 5-hour and a seven-day window. The weekly
-window is always shown, since it drains slowly enough to read days ahead. The
-5-hour window appears only once it is at least half spent: it is the limit
-that cuts a session off, but below that mark it competes for attention with
-the figure that matters. A 5-hour reading whose window has already reset is
-hidden as well, because it reports usage that window no longer holds and a
-high value there would raise a false alarm.
-
-Codex also reports model-specific limits, such as a per-model weekly cap. They
-are not shown. A model limit is a sub-limit of the same plan allowance rather
-than a budget of its own, so listing it beside the general limit would invite
-adding up quotas that overlap.
-
-The status bar has room for one number per provider, so it shows whichever bar
-is closest to running out — the constraint that will stop you first. When that
-is not the bar the provider leads with, the value is qualified, as in
-`Codex 4% (1-week)`, so a number that changes because a different window became
-binding does not read as noise.
-
-Reset times are shown as time remaining in the window, with the exact timestamp
-on hover.
-
-Claude Code pushes usage only while it renders a status line, so a cached
-figure can outlive the window it was read in. Any window that has reset since
-it was read keeps its last known value but is marked stale, and it never drives
-the compact value while a current figure exists.
+Time labels update every minute without a provider request. Hover over a reset
+to see the exact local time. On reset AgentMeter retires the reading and
+refreshes the affected provider. Old readings can remain visible as historical
+context. The status bar omits expired balances. Claude readings with no reset
+time expire after 15 minutes.
 
 ## Configure providers
 
@@ -207,8 +214,7 @@ When enabled, the adapter:
   endpoint or schema changes.
 
 Cursor currently exposes separate Cursor Models and Other Models pools, and
-both appear in the sidebar. The Other Models pool is the compact primary value
-when it is present. Cursor's `totalPercentUsed` roll-up is not shown as a
+both appear in the sidebar. The tighter of the two pools leads by default. Cursor's `totalPercentUsed` roll-up is not shown as a
 third bar, because it summarizes the two pools rather than adding a new one. This adapter is not an official Cursor
 API integration and can stop working without notice. Disable it at any time by
 running the same configuration command.
@@ -220,7 +226,18 @@ on the active machine. Automatic setup preserves an existing status-line command
 by forwarding its input and output, along with padding and other settings. It
 honors `CLAUDE_CONFIG_DIR`, leaves invalid or explicitly disabled settings alone,
 and respects removal of a previously managed status line. Disable automatic setup
-with `agentmeter.claude.autoConfigure`.
+with `agentmeter.claude.autoConfigure`. This stops future setup checks.
+To undo an installation, run **AgentMeter: Restore Previous Claude Code Status
+Line** on the active machine. It restores the saved formatter, keeps unrelated
+edits and pauses automatic setup for that profile. If the status line has
+changed since installation, the command leaves it alone. Use manual setup to
+reconnect.
+
+Automatic setup backs up an existing settings file before the first change.
+Both setup modes skip linked settings files. If you manage dotfiles, review
+the status line in your dotfiles manager before using a regular settings file.
+Backups live beside the original settings file. A private restore record under
+`~/.agentmeter` holds the original status line for each configuration.
 
 Claude applies status-line settings without requiring a restart. Usage appears
 when Claude next supplies a status update. If manual repair is needed,
@@ -229,7 +246,12 @@ and creates a timestamped backup.
 
 Claude sends its official status-line JSON to the bridge through stdin. The
 bridge stores only rate-limit percentages, reset timestamps, and a cache
-timestamp in `~/.agentmeter/claude-code-usage.json`. Session IDs, transcript
+timestamp in `~/.agentmeter/profiles/<profile-key>/claude-code-usage.json`.
+Each key is derived from the active settings path. After upgrading from
+0.1.5 the old shared cache is ignored. Wait for a fresh status update. If
+automatic setup is disabled, run **AgentMeter: Configure Claude Code** once
+to install the new bridge. Separate profiles require separate
+`CLAUDE_CONFIG_DIR` values visible to the editor and the CLI. Session IDs, transcript
 paths, project paths, prompts, and credentials are discarded. Old cache data
 is visibly marked stale.
 
@@ -289,7 +311,7 @@ src/
 Install a local build in Cursor:
 
 ```bash
-cursor --install-extension ./agentmeter-0.1.5.vsix
+cursor --install-extension ./agentmeter-0.1.6.vsix
 ```
 
 `npm run package` produces one VSIX. Test with an isolated editor profile before

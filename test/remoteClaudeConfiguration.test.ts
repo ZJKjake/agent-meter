@@ -62,5 +62,11 @@ describe('remote Claude configuration ownership', () => {
     const backup = (await readdir(join(fixture.directory, '.claude'))).find((name) => name.includes('agentmeter-backup'))!;
     expect(JSON.parse(await readFile(join(fixture.directory, '.claude', backup), 'utf8'))).toEqual(original);
     expect(await readFile(join(fixture.directory, '.agentmeter/claude-statusline-bridge.js'), 'utf8')).toBe(options.bridgeSource);
+    await writeFile(path, JSON.stringify({ ...configured, theme: 'user-change' }));
+    const fresh = await invoke('inspect-claude');
+    const restore = await invoke('configure-claude', { expectedRevision: fresh.revision,
+      replaceStatusLine: true, restore: true, bridgeSource: '' });
+    expect(restore.configured).toBe(true);
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ ...original, theme: 'user-change' });
   });
 });

@@ -32,7 +32,7 @@ export async function runClaudeStatuslineBridge(
     // will continue to use the previous cache, if one exists.
   }
 
-  return formatClaudeStatusline(result);
+  return formatClaudeStatusline(result, now);
 }
 
 async function readStdin(): Promise<string> {

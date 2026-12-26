@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
+import { claudeProfileKey, getClaudeUsageCachePath } from './claudeProfile';
 import {
   buildClaudeStatusLineCommand, getClaudeBridgeInstallPath, getClaudeSettingsPath,
   quoteForShell, quotePowerShell, readClaudeSettings, writeClaudeSettings,
@@ -15,6 +16,9 @@ export interface AutomaticClaudeSetupOptions {
   readonly bridgePath?: string;
   readonly runtimePath?: string;
   readonly platform?: NodeJS.Platform;
+  /** Set only after reviewing the current settings in an explicit setup action. */
+  readonly expectedRevision?: string;
+  readonly restore?: boolean;
 }
 
 /** Keep the user's existing status line and its options while collecting usage. */
@@ -66,7 +70,7 @@ export async function ensureClaudeStatusLine(options: AutomaticClaudeSetupOption
   const settingsPath = options.settingsPath ?? getClaudeSettingsPath();
   const bridgePath = options.bridgePath ?? getClaudeBridgeInstallPath();
   const lock = `${bridgePath}.lock`;
-  const marker = `${bridgePath}.managed`;
+  const marker = `${bridgePath}.${claudeProfileKey(settingsPath)}.managed`;
   await mkdir(dirname(bridgePath), { recursive: true, mode: 0o700 });
   try { await mkdir(lock, { mode: 0o700 }); }
   catch (error) {
@@ -84,13 +88,32 @@ export async function ensureClaudeStatusLine(options: AutomaticClaudeSetupOption
   }
   try {
     const current = await readClaudeSettings(settingsPath);
+    const manual = options.expectedRevision !== undefined;
+    if (current.linked || (manual && current.revision !== options.expectedRevision)) { return false; }
+    const previous = current.settings.statusLine as Record<string, unknown> | undefined;
+    const state = await readMarker(marker);
+    const unchanged = state && state.fingerprint === fingerprint(previous);
+    if (options.restore) {
+      if (!manual || !state || !unchanged || state.disabled) { return false; }
+      const restored = { ...current.settings };
+      if (state.original === undefined) { delete restored.statusLine; }
+      else { restored.statusLine = state.original; }
+      await writeClaudeSettings(settingsPath, restored, true, current.revision);
+      await writeMarker(marker, { disabled: true });
+      if (!options.settingsPath) { await rm(getClaudeUsageCachePath(), { force: true }).catch(() => undefined); }
+      return true;
+    }
     if (current.settings.disableAllHooks === true || current.settings.allowManagedHooksOnly === true) { return false; }
-    let previouslyManaged = false;
-    try { previouslyManaged = (await readFile(marker, 'utf8')) === 'AgentMeter managed status line v1\n'; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; } }
-    // Deleting a previously managed status line is an explicit user choice.
-    if (previouslyManaged && !current.hasStatusLine) { return false; }
-    const command = managedClaudeCommand(current.settings.statusLine, bridgePath, options.runtimePath, options.platform);
+    // A removed or edited command belongs to the user. An explicit action can re-enable setup.
+    if (!manual && state && (state.disabled || !unchanged)) { return false; }
+    if (!manual && !state && !current.hasStatusLine && !process.env.CLAUDE_CONFIG_DIR) {
+      try {
+        if (await readFile(bridgePath + '.managed', 'utf8') === 'AgentMeter managed status line v1\n') {
+          return false;
+        }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; } }
+    }
+    const command = managedClaudeCommand(manual ? undefined : previous, bridgePath, options.runtimePath, options.platform);
     if (!command) { return false; }
     let installed: string | undefined;
     try { installed = await readFile(bridgePath, 'utf8'); }
@@ -102,21 +125,70 @@ export async function ensureClaudeStatusLine(options: AutomaticClaudeSetupOption
         await rename(temporary, bridgePath);
       } finally { await rm(temporary, { force: true }).catch(() => undefined); }
     }
-    const previous = current.settings.statusLine as Record<string, unknown> | undefined;
-    if (previous?.command === command) {
-      if (!previouslyManaged) { await writeFile(marker, 'AgentMeter managed status line v1\n', { mode: 0o600 }); }
-      return true;
+    const statusLine = previous?.command === command ? previous : {
+      ...(manual || !previous ? { type: 'command', refreshInterval: 60 } : previous), command,
+    };
+    const original = unchanged ? state.original : originalStatus(previous, bridgePath, options.platform);
+    if (previous?.command !== command) {
+      await writeClaudeSettings(settingsPath, { ...current.settings, statusLine },
+        current.exists && (!unchanged || manual), current.revision);
     }
-    // Recheck immediately before writing; do not replace a concurrent edit.
-    const latest = await readClaudeSettings(settingsPath);
-    if (JSON.stringify(latest.settings) !== JSON.stringify(current.settings)) { return false; }
-    await writeClaudeSettings(settingsPath, {
-      ...current.settings,
-      statusLine: { ...(previous ?? { type: 'command', refreshInterval: 60 }), command },
-    }, false);
-    await writeFile(marker, 'AgentMeter managed status line v1\n', { mode: 0o600 });
+    if (!unchanged || previous?.command !== command) {
+      await writeMarker(marker, { fingerprint: fingerprint(statusLine), original });
+    }
     return true;
   } finally { await rm(lock, { recursive: true, force: true }); }
+}
+
+interface SetupMarker {
+  readonly disabled?: boolean;
+  readonly fingerprint?: string;
+  readonly original?: unknown;
+}
+
+function fingerprint(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value) ?? '').digest('hex');
+}
+
+async function readMarker(path: string): Promise<SetupMarker | undefined> {
+  try {
+    const marker = JSON.parse(await readFile(path, 'utf8'));
+    if (marker?.disabled !== true && typeof marker?.fingerprint !== 'string') {
+      throw new Error('Invalid Claude setup record.');
+    }
+    return marker;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return undefined; }
+    throw error;
+  }
+}
+
+async function writeMarker(path: string, marker: SetupMarker): Promise<void> {
+  const temporary = path + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temporary, JSON.stringify(marker), { flag: 'wx', mode: 0o600 });
+    await rename(temporary, path);
+  } finally { await rm(temporary, { force: true }).catch(() => undefined); }
+}
+
+/** Recover the formatter preserved by a pre-0.1.6 managed command on upgrade. */
+function originalStatus(previous: Record<string, unknown> | undefined, bridgePath: string,
+  platform: NodeJS.Platform = process.platform): unknown {
+  if (typeof previous?.command !== 'string') { return previous; }
+  const command = previous.command;
+  if (isLegacyBridgeCommand(command, bridgePath, platform)) { return undefined; }
+  let metadata = command;
+  if (platform === 'win32' && command.includes(' -EncodedCommand ')) {
+    metadata = Buffer.from(command.split(' ').at(-1)!, 'base64').toString('utf16le').split('\n# ').at(-1)!;
+  }
+  const match = / --agentmeter-forward=([A-Za-z0-9+/]+=*)$/.exec(metadata);
+  try {
+    const original = match ? JSON.parse(Buffer.from(match[1], 'base64').toString('utf8')).command : undefined;
+    if (isManagedBridgeCommand(command, bridgePath, platform, original)) {
+      return original ? { ...previous, command: original } : undefined;
+    }
+  } catch { /* Preserve the user's exact formatter if the metadata is unfamiliar. */ }
+  return previous;
 }
 
 function isManagedBridgeCommand(command: string, bridgePath: string, platform: NodeJS.Platform, original?: string): boolean {

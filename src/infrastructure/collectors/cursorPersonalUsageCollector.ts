@@ -26,7 +26,7 @@ type CursorTokenReadResult =
   | { readonly kind: 'missing' }
   | { readonly kind: 'unavailable' };
 
-type CursorUsageRequest = (token: string) => Promise<unknown>;
+type CursorUsageRequest = (token: string, signal: AbortSignal) => Promise<unknown>;
 
 export interface CursorPersonalUsageCollectorOptions {
   readonly clientVersion?: string;
@@ -62,6 +62,7 @@ class CursorAdapterError extends Error {
 export class CursorPersonalUsageCollector implements UsageCollector {
   public readonly tool = 'cursor' as const;
 
+  private controller = new AbortController();
   private readonly readToken: () => Promise<CursorTokenReadResult>;
   private readonly requestUsage: CursorUsageRequest;
   private readonly now: () => Date;
@@ -73,11 +74,11 @@ export class CursorPersonalUsageCollector implements UsageCollector {
     this.readToken = options.readToken ?? (() => readCursorAccessToken(options.databasePath));
     this.requestUsage =
       options.requestUsage ??
-      ((token) =>
+      ((token, signal) =>
         requestCursorUsage(
           token,
           DEFAULT_TIMEOUT_MS,
-          options.clientVersion ?? 'unknown',
+          options.clientVersion ?? 'unknown', signal,
         ));
     this.now = options.now ?? (() => new Date());
     this.isCursorInstalled =
@@ -85,28 +86,27 @@ export class CursorPersonalUsageCollector implements UsageCollector {
       (() => existsSync(options.databasePath ?? getCursorStateDatabasePath()));
   }
 
+  public cancel(): void {
+    this.controller.abort();
+    this.controller = new AbortController();
+  }
+
+  public disabledSnapshot(): ProviderSnapshot {
+    return this.isCursorInstalled() ? {
+      tool: this.tool, state: 'setup-required', records: [],
+      message: 'Cursor collection is disabled. Enable it to show personal-plan usage.',
+    } : {
+      tool: this.tool, state: 'unsupported', records: [],
+      message: 'Cursor was not detected. Personal-plan usage is unavailable on this installation.',
+    };
+  }
+
   public async collect(): Promise<ProviderSnapshot> {
-    if (!this.options.isEnabled()) {
-      if (!this.isCursorInstalled()) {
-        return {
-          tool: this.tool,
-          state: 'unsupported',
-          records: [],
-          message:
-            'Cursor was not detected. Personal-plan usage is unavailable on this installation.',
-        };
-      }
-
-      return {
-        tool: this.tool,
-        state: 'setup-required',
-        records: [],
-        message:
-          'Run AgentMeter: Configure Cursor to show personal-plan usage.',
-      };
-    }
-
+    const { signal } = this.controller;
+    const disabled = () => signal.aborted || !this.options.isEnabled();
+    if (disabled()) { return this.disabledSnapshot(); }
     const tokenResult = await this.readToken();
+    if (disabled()) { return this.disabledSnapshot(); }
     if (tokenResult.kind === 'missing') {
       return {
         tool: this.tool,
@@ -122,12 +122,15 @@ export class CursorPersonalUsageCollector implements UsageCollector {
         state: 'unsupported',
         records: [],
         message:
-          'Cursor local authentication data could not be read on this installation.',
+          this.isCursorInstalled()
+            ? 'Cursor session data could not be read. Check access to Cursor and SQLite, then try again.'
+            : 'No Cursor desktop session was found. Open Cursor on this computer and sign in, then check again.',
       };
     }
 
     try {
-      const payload = await this.requestUsage(tokenResult.token);
+      const payload = await this.requestUsage(tokenResult.token, signal);
+      if (disabled()) { return this.disabledSnapshot(); }
       const parsed = parseCursorUsagePayload(payload, this.now());
 
       if (!parsed) {
@@ -150,11 +153,12 @@ export class CursorPersonalUsageCollector implements UsageCollector {
       // Privacy and API limitations are documented in settings and the README.
       return {
         tool: this.tool,
-        state: 'available',
+        state: parsed.records.every(record => record.isStale) ? 'stale' : 'available',
         records: parsed.records,
         message: null,
       };
     } catch (error) {
+      if (disabled()) { return this.disabledSnapshot(); }
       const kind =
         error instanceof CursorAdapterError ? error.kind : 'network';
 
@@ -271,7 +275,7 @@ export function parseCursorUsagePayload(
         updatedAt,
       ),
     );
-  } else if (totalPercentUsed !== null) {
+  } else if (totalPercentUsed !== null && autoPercentUsed === null) {
     records.push(
       percentageRecord(
         'cursor:primary',
@@ -316,6 +320,7 @@ async function requestCursorUsage(
   token: string,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   clientVersion = 'unknown',
+  signal?: AbortSignal,
 ): Promise<unknown> {
   if (
     CURSOR_USAGE_URL.protocol !== 'https:' ||
@@ -331,6 +336,7 @@ async function requestCursorUsage(
     const request = httpsRequest(
       CURSOR_USAGE_URL,
       {
+        signal,
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -498,7 +504,7 @@ function percentageRecord(
     scopeLabel,
     periodLabel: BILLING_CYCLE_WINDOW,
     isHeadline: false,
-    isStale: false,
+    isStale: resetAt !== null && resetAt <= updatedAt,
     resetAt,
     updatedAt,
     source: 'experimental-local',

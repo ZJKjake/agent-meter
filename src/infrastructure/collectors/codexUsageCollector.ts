@@ -30,14 +30,6 @@ interface PendingRequest {
 
 type JsonObject = Record<string, unknown>;
 
-/** One Codex rate-limit pool, such as the general limit or a model limit. */
-interface RateLimitBucket {
-  readonly id: string;
-  readonly name: string | null;
-  readonly value: JsonObject;
-  readonly isCanonical: boolean;
-}
-
 export class CodexUsageCollector implements UsageCollector {
   public readonly tool = 'codex' as const;
 
@@ -73,7 +65,7 @@ export class CodexUsageCollector implements UsageCollector {
 
       return {
         tool: this.tool,
-        state: 'available',
+        state: records.length && records.every(record => record.isStale) ? 'stale' : 'available',
         records,
         message:
           records.length > 0
@@ -297,120 +289,28 @@ export function parseRateLimitRecords(value: unknown): readonly UsageRecord[] {
     return [];
   }
 
-  const canonicalLimitId = getCanonicalLimitId(result);
-  const buckets = getBuckets(result, canonicalLimitId);
-  const bucket =
-    buckets.find((candidate) => candidate.isCanonical) ?? buckets[0];
-
-  if (!bucket) {
-    return [];
-  }
-
+  // The documented general bucket or its keyed equivalent is authoritative.
+  // A model sub-limit must never stand in for the whole account.
+  const general = asObject(result.rateLimits);
+  const keyed = asObject(asObject(result.rateLimitsByLimitId)?.[DEFAULT_CANONICAL_LIMIT_ID]);
+  const bucket = general && (!general.limitId || general.limitId === DEFAULT_CANONICAL_LIMIT_ID)
+    ? general : keyed;
+  if (!bucket) { return []; }
   const updatedAt = new Date();
-  const records = WINDOW_IDS.flatMap((windowId) => {
-    const record = toRecord(bucket, windowId, updatedAt);
-    return record ? [record] : [];
-  });
-
-  return markHeadline(records);
-}
-
-function getCanonicalLimitId(result: JsonObject): string {
-  const rateLimits = asObject(result.rateLimits);
-  return (
-    asNonEmptyString(rateLimits?.limitId) ?? DEFAULT_CANONICAL_LIMIT_ID
-  );
-}
-
-function getBuckets(
-  result: JsonObject,
-  canonicalLimitId: string,
-): readonly RateLimitBucket[] {
-  const byLimitId = asObject(result.rateLimitsByLimitId) ?? {};
-  const buckets = new Map<string, RateLimitBucket>();
-
-  for (const [id, value] of Object.entries(byLimitId)) {
-    const bucket = asObject(value);
-    if (bucket) {
-      buckets.set(id, toBucket(id, bucket, canonicalLimitId));
-    }
-  }
-
-  // Top-level `rateLimits` is the backward-compatible view of the canonical
-  // limit. Overwriting the keyed copy keeps both views from rendering twice.
-  const rateLimits = asObject(result.rateLimits);
-  if (rateLimits) {
-    buckets.set(
-      canonicalLimitId,
-      toBucket(canonicalLimitId, rateLimits, canonicalLimitId),
-    );
-  }
-
-  return [...buckets.values()].sort(compareBuckets);
-}
-
-/**
- * Canonical limit first, then limit id. Never response order, so reordered
- * responses cannot change what the status bar shows.
- */
-function compareBuckets(
-  left: RateLimitBucket,
-  right: RateLimitBucket,
-): number {
-  if (left.isCanonical !== right.isCanonical) {
-    return left.isCanonical ? -1 : 1;
-  }
-
-  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-}
-
-function toBucket(
-  id: string,
-  value: JsonObject,
-  canonicalLimitId: string,
-): RateLimitBucket {
-  return {
-    id,
-    name: asNonEmptyString(value.limitName),
-    value,
-    isCanonical: id === canonicalLimitId,
-  };
-}
-
-function toRecord(
-  bucket: RateLimitBucket,
-  windowId: (typeof WINDOW_IDS)[number],
-  updatedAt: Date,
-): UsageRecord | null {
-  const window = asObject(bucket.value[windowId]);
-  const usedPercent = asFiniteNumber(window?.usedPercent);
-  if (!window || usedPercent === null) {
-    return null;
-  }
-
-  const durationMinutes = asFiniteNumber(window.windowDurationMins);
-  const resetSeconds = asFiniteNumber(window.resetsAt);
-
-  return {
-    id: `${bucket.id}:${windowId}`,
-    tool: 'codex',
-    used: usedPercent,
-    limit: 100,
-    unit: 'percent',
-    // The general limit is the only pool reported, so it needs no heading to
-    // tell it apart. A name is only useful in the fallback below, where a
-    // model limit stands in because Codex sent no general limit at all.
-    scopeLabel: bucket.isCanonical ? null : (bucket.name ?? bucket.id),
-    periodLabel: getWindowLabel(durationMinutes),
-    isHeadline: false,
-    isStale: false,
-    resetAt:
-      resetSeconds === null || resetSeconds <= 0
-        ? null
-        : new Date(resetSeconds * 1_000),
-    updatedAt,
-    source: 'local',
-  };
+  return markHeadline(WINDOW_IDS.flatMap((windowId): UsageRecord[] => {
+    const window = asObject(bucket[windowId]);
+    const used = asFiniteNumber(window?.usedPercent);
+    if (!window || used === null || used < 0) { return []; }
+    const seconds = asFiniteNumber(window.resetsAt);
+    const resetAt = seconds !== null && seconds > 0 ? new Date(seconds * 1000) : null;
+    if (resetAt && !Number.isFinite(resetAt.getTime())) { return []; }
+    return [{
+      id: `codex:${windowId}`, tool: 'codex', used, limit: 100, unit: 'percent',
+      scopeLabel: null, periodLabel: getWindowLabel(asFiniteNumber(window.windowDurationMins)),
+      isHeadline: false, isStale: resetAt !== null && resetAt <= updatedAt,
+      resetAt, updatedAt, source: 'local',
+    }];
+  }));
 }
 
 function getWindowLabel(durationMinutes: number | null): string {
@@ -441,10 +341,6 @@ function asObject(value: unknown): JsonObject | null {
 
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function asNonEmptyString(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 function isCommandMissing(error: unknown): boolean {

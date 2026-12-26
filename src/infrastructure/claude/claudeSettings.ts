@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
   copyFile,
   mkdir,
+  lstat,
   readFile,
   rename,
   unlink,
@@ -14,6 +15,8 @@ import { dirname, join } from 'node:path';
 export interface ClaudeSettingsReadResult {
   readonly settings: Record<string, unknown>;
   readonly exists: boolean;
+  readonly linked: boolean;
+  readonly revision: string;
   readonly hasStatusLine: boolean;
 }
 
@@ -21,12 +24,7 @@ export interface ClaudeSettingsWriteResult {
   readonly backupPath: string | null;
 }
 
-export function getClaudeSettingsPath(
-  homeDirectory: string = homedir(),
-  environment: NodeJS.ProcessEnv = process.env,
-): string {
-  return join(environment.CLAUDE_CONFIG_DIR || join(homeDirectory, '.claude'), 'settings.json');
-}
+export { getClaudeSettingsPath } from './claudeProfile';
 
 export function getClaudeBridgeInstallPath(
   homeDirectory: string = homedir(),
@@ -37,14 +35,21 @@ export function getClaudeBridgeInstallPath(
 export async function readClaudeSettings(
   settingsPath: string,
 ): Promise<ClaudeSettingsReadResult> {
+  const revision = createHash('sha256').update(settingsPath).update('\0');
   let contents: string;
   try {
+    const file = await lstat(settingsPath);
+    if (!file.isFile() || file.nlink !== 1) {
+      return { settings: {}, exists: true, linked: true, hasStatusLine: false,
+        revision: revision.update('linked').digest('hex') };
+    }
     contents = await readFile(settingsPath, 'utf8');
+    revision.update(String(file.ino)).update('\0').update(contents);
   } catch (error) {
     if (isNodeErrorWithCode(error, 'ENOENT')) {
-      return { settings: {}, exists: false, hasStatusLine: false };
+      return { settings: {}, exists: false, hasStatusLine: false, linked: false,
+        revision: revision.update('missing').digest('hex') };
     }
-
     throw error;
   }
 
@@ -55,6 +60,7 @@ export async function readClaudeSettings(
 
   return {
     settings: value,
+    linked: false, revision: revision.digest('hex'),
     exists: true,
     hasStatusLine: Object.prototype.hasOwnProperty.call(value, 'statusLine'),
   };
@@ -131,14 +137,19 @@ export async function writeClaudeSettings(
   settingsPath: string,
   settings: Record<string, unknown>,
   backupExisting: boolean,
+  expectedRevision?: string,
 ): Promise<ClaudeSettingsWriteResult> {
   await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 });
 
+  const current = await readClaudeSettings(settingsPath);
+  if (current.linked || (expectedRevision && current.revision !== expectedRevision)) {
+    throw new Error('Claude settings changed or are linked.');
+  }
+
   let backupPath: string | null = null;
-  if (backupExisting) {
-    backupPath = `${settingsPath}.agentmeter-backup-${Date.now()}.json`;
-    await copyFile(settingsPath, backupPath);
-    await chmod(backupPath, 0o600);
+  if (backupExisting && current.exists) {
+    backupPath = `${settingsPath}.agentmeter-backup-${Date.now()}-${randomUUID()}.json`;
+    await writeFile(backupPath, await readFile(settingsPath), { flag: 'wx', mode: 0o600 });
   }
 
   const temporaryPath = `${settingsPath}.${randomUUID()}.tmp`;
@@ -149,6 +160,10 @@ export async function writeClaudeSettings(
       { encoding: 'utf8', mode: 0o600 },
     );
     await chmod(temporaryPath, 0o600);
+    const latest = await readClaudeSettings(settingsPath);
+    if (latest.linked || latest.revision !== current.revision) {
+      throw new Error('Claude settings changed while preparing the update.');
+    }
     await rename(temporaryPath, settingsPath);
   } finally {
     await unlink(temporaryPath).catch(() => undefined);

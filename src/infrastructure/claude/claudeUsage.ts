@@ -1,3 +1,4 @@
+import { formatRemaining, UNKNOWN_CLAUDE_RESET_MAX_AGE } from '../../domain/quota';
 import { randomUUID } from 'node:crypto';
 import {
   chmod,
@@ -7,11 +8,11 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { homedir } from 'node:os';
+export { getClaudeUsageCachePath } from './claudeProfile';
 import { dirname, join } from 'node:path';
 
 export const CLAUDE_USAGE_CACHE_VERSION = 1;
-export const DEFAULT_CLAUDE_CACHE_STALE_AFTER_MS = 15 * 60 * 1_000;
+export const DEFAULT_CLAUDE_CACHE_STALE_AFTER_MS = UNKNOWN_CLAUDE_RESET_MAX_AGE;
 
 export type ClaudeCacheState = 'rate-limits' | 'no-rate-limits';
 
@@ -43,12 +44,6 @@ const WINDOW_DEFINITIONS = [
   { key: 'five_hour', id: 'five-hour' as const },
   { key: 'seven_day', id: 'seven-day' as const },
 ];
-
-export function getClaudeUsageCachePath(
-  homeDirectory: string = homedir(),
-): string {
-  return join(homeDirectory, '.agentmeter', 'claude-code-usage.json');
-}
 
 export function parseClaudeStatuslineInput(
   value: unknown,
@@ -146,15 +141,17 @@ export async function writeClaudeUsageCache(
 
 export function formatClaudeStatusline(
   result: ClaudeStatuslineParseResult,
+  now = new Date(),
 ): string {
   if (result.windows.length === 0) {
     return 'AgentMeter Claude | rate limits unavailable';
   }
 
-  const values = result.windows.map((window) => {
+  const current = result.windows.filter(window => !window.resetAt || Date.parse(window.resetAt) > now.getTime());
+  if (!current.length) { return 'AgentMeter Claude | awaiting update'; }
+  const values = current.map((window) => {
     const label = window.id === 'five-hour' ? '5h' : '7d';
-    const remainingPercentage = 100 - Math.round(window.usedPercentage);
-    return `${label}: ${remainingPercentage}% left`;
+    return `${label} ${formatRemaining(100 - window.usedPercentage)} left`;
   });
 
   return `AgentMeter Claude | ${values.join(' · ')}`;

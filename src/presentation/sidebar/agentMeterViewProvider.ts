@@ -26,6 +26,7 @@ export class AgentMeterViewProvider implements vscode.WebviewViewProvider {
   public constructor(
     private readonly dashboardStore: DashboardStore,
     private readonly extensionUri: vscode.Uri,
+    private readonly present: (d: DashboardModel) => DashboardModel = d => d,
   ) {}
 
   public resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -39,7 +40,7 @@ export class AgentMeterViewProvider implements vscode.WebviewViewProvider {
     );
     webviewView.webview.html = getWebviewContent(
       webviewView.webview,
-      this.dashboardStore.getSnapshot() ?? EMPTY_DASHBOARD,
+      this.present(this.dashboardStore.getSnapshot() ?? EMPTY_DASHBOARD),
       logoUri.toString(),
     );
     this.storeSubscription?.dispose();
@@ -48,15 +49,21 @@ export class AgentMeterViewProvider implements vscode.WebviewViewProvider {
     );
 
     webviewView.webview.onDidReceiveMessage((message: WebviewMessage) => {
+      if (!message || typeof message !== 'object') { return; }
+      if (message.command === 'customize' || message.command === 'cursorSignIn' || message.command === 'diagnostics') {
+        void vscode.commands.executeCommand('agentmeter.' + message.command);
+      }
       if (message.command === 'ready') {
         const dashboard = this.dashboardStore.getSnapshot();
         if (dashboard) {
-          void webviewView.webview.postMessage({ type: 'dashboardUpdated', dashboard });
+          void webviewView.webview.postMessage({ type: 'dashboardUpdated', dashboard: this.present(dashboard) });
         }
       }
 
       if (message.command === 'refresh') {
-        void this.refresh().catch(() => undefined);
+        const tool = message.provider;
+        const selection = tool === 'cursor' || tool === 'claude-code' || tool === 'codex' ? [tool] as const : undefined;
+        void this.dashboardStore.refresh(selection).catch(() => undefined);
       }
 
       if (message.command === 'configureProviders') {
@@ -70,7 +77,7 @@ export class AgentMeterViewProvider implements vscode.WebviewViewProvider {
           codex: 'agentmeter.configureCodex',
         };
         const command = message.provider ? commands[message.provider] : undefined;
-        if (command) {
+        if (typeof command === 'string') {
           void vscode.commands.executeCommand(command);
         }
       }
@@ -84,7 +91,12 @@ export class AgentMeterViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
-    void this.refresh().catch(() => undefined);
+    if (!this.dashboardStore.getSnapshot()) { void this.refresh().catch(() => undefined); }
+  }
+
+  public redraw(): void {
+    const dashboard = this.dashboardStore.getSnapshot();
+    if (dashboard) { this.handleStoreEvent({ type: 'updated', dashboard }); }
   }
 
   public async refresh(): Promise<void> {
@@ -99,7 +111,7 @@ export class AgentMeterViewProvider implements vscode.WebviewViewProvider {
     if (event.type === 'updated') {
       void this.view.webview.postMessage({
         type: 'dashboardUpdated',
-        dashboard: event.dashboard,
+        dashboard: this.present(event.dashboard),
       });
       return;
     }

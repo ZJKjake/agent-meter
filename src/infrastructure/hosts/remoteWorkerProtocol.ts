@@ -11,11 +11,13 @@ export interface RemoteRequest {
   readonly replaceStatusLine?: boolean;
   readonly bridgeSource?: string;
   readonly autoConfigureClaude?: boolean;
+  readonly tools?: readonly ('codex' | 'claude-code')[];
+  readonly restore?: boolean;
 }
 
 export type RemoteResult =
   | { readonly operation: 'collect'; readonly snapshots: readonly ProviderSnapshot[] }
-  | { readonly operation: 'inspect-claude'; readonly hasStatusLine: boolean; readonly revision: string }
+  | { readonly operation: 'inspect-claude'; readonly linked?: boolean; readonly hasStatusLine: boolean; readonly revision: string }
   | { readonly operation: 'configure-claude'; readonly configured: boolean };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -26,10 +28,17 @@ export function parseRemoteRequest(value: unknown): RemoteRequest {
       typeof value.clientVersion !== 'string' || value.clientVersion.length > 64) {
     throw new Error('Invalid AgentMeter worker request.');
   }
+  if (value.tools !== undefined && (value.operation !== 'collect' || !Array.isArray(value.tools) ||
+      !value.tools.length || value.tools.length > 2 || value.tools.some(t => t !== 'claude-code' && t !== 'codex'))) {
+    throw new Error('Invalid AgentMeter remote provider selection.');
+  }
+  if (value.restore !== undefined && (value.operation !== 'configure-claude' || typeof value.restore !== 'boolean')) {
+    throw new Error('Invalid AgentMeter restore request.');
+  }
   if (value.operation === 'configure-claude' &&
       (typeof value.expectedRevision !== 'string' || !/^[a-f0-9]{64}$/.test(value.expectedRevision) ||
        typeof value.replaceStatusLine !== 'boolean' || typeof value.bridgeSource !== 'string' ||
-       value.bridgeSource.length === 0 || value.bridgeSource.length > 128 * 1024)) {
+       (!value.restore && value.bridgeSource.length === 0) || value.bridgeSource.length > 128 * 1024)) {
     throw new Error('Invalid AgentMeter configuration request.');
   }
   if (value.autoConfigureClaude !== undefined &&
@@ -52,7 +61,7 @@ export function decodeRemoteResult(value: unknown, request: RemoteRequest): Remo
     case 'inspect-claude':
       if (typeof value.hasStatusLine === 'boolean' && typeof value.revision === 'string' &&
           /^[a-f0-9]{64}$/.test(value.revision)) {
-        return { operation: 'inspect-claude', hasStatusLine: value.hasStatusLine, revision: value.revision };
+        return { operation: 'inspect-claude', ...(value.linked === true ? {linked: true} : {}), hasStatusLine: value.hasStatusLine, revision: value.revision };
       }
       break;
     case 'configure-claude':

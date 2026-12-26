@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.6
+
+- Choose headlines and warnings from current quotas. Retire expired readings
+  at reset, preserve positive balances below 1% and avoid mixing totals,
+  individual pools or model-only limits.
+- Check providers independently. Show completed results immediately, retry
+  waiting or unavailable providers with backoff, and follow local Claude
+  cache updates. Cancel pending Cursor requests when disabled.
+- Separate Claude caches and setup records by configuration directory. Wait
+  for a new Claude update after upgrading. Back up settings, preserve links,
+  detect concurrent edits and provide a restore command for local and SSH use.
+- Add a compact dashboard, updated time labels, pin and hide controls, status
+  bar provider and quota choices, sign-in help and individual provider checks.
+- Offer optional low-quota notifications and in-memory pace estimates.
+
 ## 0.1.5 — 2026-09-20
 
 - Package AgentMeter as one extension with no AgentMeter Local dependency.

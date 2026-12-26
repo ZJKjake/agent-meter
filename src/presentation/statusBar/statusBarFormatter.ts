@@ -1,3 +1,4 @@
+import { formatRemaining } from '../../domain/quota';
 import {
   DashboardModel,
   UsageCardModel,
@@ -20,7 +21,7 @@ export function formatStatusBar(dashboard: DashboardModel): StatusBarViewModel {
   if (dashboard.cards.length === 0) {
     return {
       text: '$(agentmeter-logo) AgentMeter',
-      tooltip: 'No usage data is available yet.',
+      tooltip: 'No active quota selected. Click to see provider status and settings.',
       severity: 'unknown',
     };
   }
@@ -28,12 +29,13 @@ export function formatStatusBar(dashboard: DashboardModel): StatusBarViewModel {
   const summaries = dashboard.cards.map((card) => {
     const quota = getPrimaryQuota(card);
 
-    if (!quota || !isReportingState(card.providerState)) {
+    if (!quota || !isReportingState(card.providerState) ||
+        (card.providerState === 'stale' && !card.isPreviousReading)) {
       return `${card.name} —`;
     }
 
     const hint = formatHeadlineHint(card, quota);
-    return `${card.name} ${formatPercentage(quota.remainingPercentage)}${hint}${card.isPreviousReading ? ' (last known)' : ''}`;
+    return `${card.name} ${formatRemaining(quota.remainingPercentage)}${hint}${card.isPreviousReading ? ' (last known)' : ''}`;
   });
 
   return {
@@ -50,7 +52,7 @@ export function formatStatusBar(dashboard: DashboardModel): StatusBarViewModel {
 export function getPrimaryQuota(
   card: UsageCardModel,
 ): UsageQuotaModel | undefined {
-  return card.quotas.find((quota) => quota.isHeadline) ?? card.quotas[0];
+  return card.quotas.find(q => q.isHeadline && !q.isStale) ?? card.quotas.find(q => !q.isStale);
 }
 
 /**
@@ -117,7 +119,7 @@ function formatQuotaDetail(
   ];
 
   if (quota.isStale) {
-    parts.push('last read before it reset');
+    parts.push(quota.resetAt ? 'last read before it reset' : 'stale reading');
   }
 
   return parts.join(' · ');
@@ -153,7 +155,7 @@ function formatQuotaValue(quota: UsageQuotaModel): string {
 
   return quota.remainingPercentage === null
     ? 'remaining unknown'
-    : `${formatPercentage(quota.remainingPercentage)} left`;
+    : `${formatRemaining(quota.remainingPercentage)} left`;
 }
 
 function getDashboardSeverity(
@@ -161,7 +163,7 @@ function getDashboardSeverity(
 ): StatusBarSeverity {
   const statuses = dashboard.cards.map((card) => {
     if (card.providerState === 'stale') {
-      return 'attention' as const;
+      return card.isPreviousReading ? 'attention' as const : 'unknown' as const;
     }
 
     if (!isReportingState(card.providerState)) {
@@ -184,10 +186,6 @@ function getDashboardSeverity(
   }
 
   return 'healthy';
-}
-
-function formatPercentage(percentage: number | null): string {
-  return percentage === null ? '—' : `${percentage}%`;
 }
 
 /**
@@ -233,7 +231,7 @@ function formatReset(value: string | null, now: Date = new Date()): string {
     (date.getTime() - now.getTime()) / 60_000,
   );
   if (remainingMinutes <= 0) {
-    return 'resets now';
+    return date <= now ? 'reset passed' : 'resets in <1m';
   }
   if (remainingMinutes < 60) {
     return `resets in ${remainingMinutes}m`;

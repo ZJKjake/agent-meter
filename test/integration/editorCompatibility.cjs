@@ -10,13 +10,21 @@ exports.run = async function () {
   const reportPath = process.env.AGENTMETER_TEST_REPORT;
   assert(reportPath, 'Supply an ignored report path');
   const report = await run({ reportPath, expected: {},
-    dataProvenance: 'Installed production VSIX in an isolated editor profile; provider states reflect this machine, no quota fixtures' });
+    dataProvenance: process.env.AGENTMETER_TEST_PROVENANCE || 'Installed production VSIX in an isolated editor profile; provider states reflect this machine, no quota fixtures' });
   try {
     assert(report.passed, report.error);
     assert(report.packagedPathDetected, 'The production extension must be installed from its VSIX');
     assert(!vscode.env.remoteName, 'This compatibility test is for the desktop host');
     if (process.env.AGENTMETER_EXPECT_EDITOR_VERSION) {
       assert.equal(vscode.version, process.env.AGENTMETER_EXPECT_EDITOR_VERSION);
+    }
+    if (process.env.AGENTMETER_TEST_CODEX_FIXTURE === '1') {
+      const dashboard = await vscode.commands.executeCommand('agentmeter.refresh');
+      const card = dashboard.cards.find(c => c.tool === 'codex');
+      assert.equal(card.status, 'attention');
+      assert.equal(card.quotas.find(q => q.isHeadline)?.used, 99.6);
+      assert(card.quotas.some(q => q.isStale && q.used === 100));
+      report.quotaFixturePassed = true;
     }
     report.editorVersion = vscode.version;
     report.editorName = vscode.env.appName;

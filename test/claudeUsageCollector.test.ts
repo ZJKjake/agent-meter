@@ -124,7 +124,7 @@ describe('ClaudeUsageCollector', () => {
     }
   });
 
-  it('hides a 5-hour window that is not close to binding', async () => {
+  it('keeps the current 5-hour reading available alongside the weekly headline', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'agentmeter-claude-'));
     const cachePath = join(directory, 'usage.json');
 
@@ -158,6 +158,7 @@ describe('ClaudeUsageCollector', () => {
       ).collect();
 
       expect(snapshot.records).toMatchObject([
+        { id: 'claude-code:five-hour', isHeadline: false },
         { id: 'claude-code:seven-day', isHeadline: true },
       ]);
     } finally {
@@ -201,7 +202,7 @@ describe('ClaudeUsageCollector', () => {
     }
   });
 
-  it('judges provider staleness across every window, not only the shown ones', async () => {
+  it('promotes a quiet 5-hour window when the weekly quota has reset', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'agentmeter-claude-'));
     const cachePath = join(directory, 'usage.json');
 
@@ -228,8 +229,7 @@ describe('ClaudeUsageCollector', () => {
         ),
       );
 
-      // The quiet 5-hour window is hidden but has not reset, so the provider
-      // is still live even though the one shown window has rolled over.
+      // Only the 5-hour window is still live.
       const snapshot = await new ClaudeUsageCollector(
         cachePath,
         15 * 60 * 1_000,
@@ -238,7 +238,8 @@ describe('ClaudeUsageCollector', () => {
 
       expect(snapshot).toMatchObject({ state: 'available', message: null });
       expect(snapshot.records).toMatchObject([
-        { id: 'claude-code:seven-day', isStale: true },
+        { id: 'claude-code:five-hour', isStale: false, isHeadline: true },
+        { id: 'claude-code:seven-day', isStale: true, isHeadline: false },
       ]);
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -320,7 +321,7 @@ describe('ClaudeUsageCollector', () => {
       ).resolves.toMatchObject({
         state: 'stale',
         message:
-          'Every Claude Code window has reset since this was read. Open Claude Code to refresh it.',
+          'Awaiting an update. Open Claude Code to refresh this reading.',
       });
     } finally {
       await rm(directory, { recursive: true, force: true });

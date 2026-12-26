@@ -19,13 +19,11 @@ export function markHeadline(
     return records;
   }
 
-  // A window that has already reset cannot be the binding constraint, so it
-  // only leads when every window has reset and nothing fresher exists.
-  const fresh = records.filter((record) => !record.isStale);
-  const candidates = fresh.length > 0 ? fresh : records;
-  const headline = candidates.reduce((leader, record) =>
+  // A fully expired provider has no current headline.
+  const candidates = records.filter((record) => !record.isStale);
+  const headline = candidates.length ? candidates.reduce((leader, record) =>
     getDepletion(record) > getDepletion(leader) ? record : leader,
-  );
+  ) : undefined;
 
   return records.map((record) => ({
     ...record,

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { ProviderSnapshot, UsageRepository } from '../../domain/usage';
+import { AiToolId, ProviderSnapshot, UsageRepository } from '../../domain/usage';
 import { buildRemoteWorkerLaunch, getRemoteProbePath, getRemoteRunPath } from './remoteWorkerLaunch';
 import { decodeRemoteResult, RemoteOperation, RemoteRequest, RemoteResult } from './remoteWorkerProtocol';
 import { RemoteConnectionRecovery } from './remoteConnectionRecovery';
@@ -22,34 +22,49 @@ export class RemoteUsageRepository implements UsageRepository, vscode.Disposable
     private readonly timeoutMs = 18_000,
   ) { this.recovery = new RemoteConnectionRecovery(context.workspaceState); }
 
-  public async getUsage(): Promise<readonly ProviderSnapshot[]> {
-    const autoConfigureClaude = vscode.workspace.getConfiguration('agentmeter').get('claude.autoConfigure', true);
-    const result = await this.request('collect', autoConfigureClaude ? {
-      autoConfigureClaude: true,
-      bridgeSource: await readFile(join(this.context.extensionPath, 'dist', 'claude-statusline-bridge.js'), 'utf8'),
-    } : {});
+  public async getUsage(tools?: readonly AiToolId[]): Promise<readonly ProviderSnapshot[]> {
+    const selected = tools?.filter(tool => tool !== 'cursor');
+    if (selected?.length === 0) { return []; }
+    const automatic = (!selected || selected.includes('claude-code')) &&
+      vscode.workspace.getConfiguration('agentmeter').get('claude.autoConfigure', true);
+    const result = await this.request('collect', {
+      tools: selected,
+      ...(automatic ? {
+        autoConfigureClaude: true,
+        bridgeSource: await readFile(join(this.context.extensionPath, 'dist', 'claude-statusline-bridge.js'), 'utf8'),
+      } : {}),
+    });
     if (result.operation !== 'collect') { throw new Error('Unexpected AgentMeter response.'); }
-    return result.snapshots;
+    return result.snapshots.filter(s => !tools || tools.includes(s.tool));
   }
 
-  public async configureClaude(): Promise<void> {
+  public async configureClaude(restore = false): Promise<void> {
     const inspection = await this.request('inspect-claude');
     if (inspection.operation !== 'inspect-claude') { throw new Error('Unexpected AgentMeter response.'); }
-    if (inspection.hasStatusLine) {
-      const choice = await vscode.window.showWarningMessage(
-        'Claude Code on the remote machine already has a status line. Replace it with AgentMeter?',
-        'Replace status line', 'Cancel');
-      if (choice !== 'Replace status line') { return; }
+    if (inspection.linked) {
+      void vscode.window.showWarningMessage('Claude settings are linked on the remote host. Manage the status line through your dotfiles or use a regular settings file.');
+      return;
+    }
+    if (restore || inspection.hasStatusLine) {
+      const action = restore ? 'Restore status line' : 'Replace status line';
+      const choice = await vscode.window.showWarningMessage(restore
+        ? 'Restore the previous remote Claude status line and stop automatic setup for this profile?'
+        : 'Claude Code on the remote machine already has a status line. Replace it with AgentMeter?', action, 'Cancel');
+      if (choice !== action) { return; }
     }
     const result = await this.request('configure-claude', {
-      expectedRevision: inspection.revision, replaceStatusLine: inspection.hasStatusLine,
-      bridgeSource: await readFile(join(this.context.extensionPath, 'dist', 'claude-statusline-bridge.js'), 'utf8'),
+      expectedRevision: inspection.revision, replaceStatusLine: inspection.hasStatusLine, restore,
+      bridgeSource: restore ? '' : await readFile(join(this.context.extensionPath, 'dist', 'claude-statusline-bridge.js'), 'utf8'),
     });
     if (result.operation !== 'configure-claude' || !result.configured) {
-      throw new Error('Claude settings changed while configuration was open.');
+      void vscode.window.showWarningMessage(restore
+        ? 'No unchanged AgentMeter status line was found on the remote host. Your settings were preserved.'
+        : 'Remote Claude settings changed, are busy, or disallow setup. Review the settings and try again.');
+      return;
     }
-    void vscode.window.showInformationMessage(
-      'Claude Code configured on the remote machine. Usage appears after Claude Code provides its next status update.');
+    void vscode.window.showInformationMessage(restore
+      ? 'Remote Claude status line restored. Automatic setup is paused for this profile.'
+      : 'Claude Code configured on the remote machine. Usage appears on the next Claude update.');
   }
 
   public dispose(): void {

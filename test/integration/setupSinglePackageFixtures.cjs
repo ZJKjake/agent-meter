@@ -1,3 +1,5 @@
+const profileKey = require('node:crypto').createHash('sha256').update('/home/dev/.claude/settings.json').digest('hex');
+const claudeCache = '/home/dev/.agentmeter/profiles/' + profileKey + '/claude-code-usage.json';
 // Run only in a disposable Linux container, as its dedicated /home/dev user.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -6,7 +8,7 @@ assert.equal(process.platform, 'linux');
 assert.equal(os.homedir(), '/home/dev');
 assert.equal(process.env.AGENTMETER_DISPOSABLE_TEST, '1', 'Explicit disposable-test marker required');
 for (const path of ['/home/dev/.local/bin/codex', '/home/dev/.claude/settings.json',
-  '/home/dev/.agentmeter/claude-code-usage.json', '/home/dev/.agentmeter-single-test']) {
+  claudeCache, '/home/dev/.agentmeter-single-test']) {
   assert(!fs.existsSync(path), 'Refusing to overwrite an existing tool, settings, cache or fixture');
 }
 fs.mkdirSync('/home/dev/.local/bin', { recursive: true });
@@ -28,7 +30,8 @@ else require('node:readline').createInterface({ input: process.stdin }).on('line
   }
 });
 `, { mode: 0o700, flag: 'wx' });
-fs.writeFileSync('/home/dev/.agentmeter/claude-code-usage.json', JSON.stringify({
+fs.mkdirSync(require('node:path').dirname(claudeCache), { recursive: true, mode: 0o700 });
+fs.writeFileSync(claudeCache, JSON.stringify({
   version: 1, provider: 'claude-code', state: 'rate-limits', updatedAt: new Date().toISOString(),
   windows: [
     { id: 'five-hour', usedPercentage: 61, resetAt: new Date(Date.now() + 18000000).toISOString() },

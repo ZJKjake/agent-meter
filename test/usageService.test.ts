@@ -33,7 +33,7 @@ function usageSnapshot(
     id: 'primary',
     unit: 'credits',
     periodLabel: 'Monthly usage',
-    resetAt: new Date('2026-09-01T00:00:00.000Z'),
+    resetAt: new Date(Date.now() + 86_400_000),
     updatedAt: new Date('2026-08-19T00:00:00.000Z'),
     source: 'local',
     ...values,

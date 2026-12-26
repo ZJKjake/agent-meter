@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { DashboardModel } from '../../domain/usage';
 import {
   DashboardStore,
   DashboardStoreEvent,
@@ -17,9 +18,11 @@ const BRAND_FOREGROUND = new vscode.ThemeColor(
 export class StatusBarManager implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private readonly storeSubscription: StoreSubscription;
+  private readonly clock: NodeJS.Timeout;
 
   public constructor(
-    dashboardStore: DashboardStore,
+    private readonly dashboardStore: DashboardStore,
+    private readonly present: (d: DashboardModel) => DashboardModel = d => d,
     private readonly focusCommand = 'agentmeter.focus',
   ) {
     this.item = vscode.window.createStatusBarItem(
@@ -33,19 +36,26 @@ export class StatusBarManager implements vscode.Disposable {
     this.item.color = BRAND_FOREGROUND;
     this.item.show();
 
+    this.clock = setInterval(() => this.redraw(), 60_000);
     this.storeSubscription = dashboardStore.subscribe((event) =>
       this.handleStoreEvent(event),
     );
   }
 
+  public redraw(): void {
+    const dashboard = this.dashboardStore.getSnapshot();
+    if (dashboard) { this.handleStoreEvent({type: 'updated', dashboard}); }
+  }
+
   public dispose(): void {
+    clearInterval(this.clock);
     this.storeSubscription.dispose();
     this.item.dispose();
   }
 
   private handleStoreEvent(event: DashboardStoreEvent): void {
     if (event.type === 'updated') {
-      const viewModel = formatStatusBar(event.dashboard);
+      const viewModel = formatStatusBar(this.present(event.dashboard));
       this.item.text = viewModel.text;
       this.item.tooltip = new vscode.MarkdownString(viewModel.tooltip);
       this.applySeverity(viewModel.severity);

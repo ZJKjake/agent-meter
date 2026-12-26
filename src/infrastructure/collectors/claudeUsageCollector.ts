@@ -12,20 +12,14 @@ import {
   getClaudeUsageCachePath,
   readClaudeUsageCache,
 } from '../claude/claudeUsage';
+import { claudeProfileKey } from '../claude/claudeProfile';
 import { markHeadline } from './quotaHeadline';
-
-/**
- * How much of the 5-hour window must be spent before it is worth showing
- * beside the weekly figure. Usage here can climb fast, so this sits low
- * enough to leave room to react rather than to confirm a limit already hit.
- */
-const FIVE_HOUR_SHOWN_USED_PERCENT = 50;
 
 export class ClaudeUsageCollector implements UsageCollector {
   public readonly tool = 'claude-code' as const;
 
   public constructor(
-    private readonly cachePath = getClaudeUsageCachePath(),
+    private readonly cachePath?: string,
     private readonly staleAfterMs = DEFAULT_CLAUDE_CACHE_STALE_AFTER_MS,
     private readonly now: () => Date = () => new Date(),
     private readonly isInstalled: () => boolean = isClaudeCodeInstalled,
@@ -33,9 +27,16 @@ export class ClaudeUsageCollector implements UsageCollector {
   ) {}
 
   public async collect(): Promise<ProviderSnapshot> {
+    const profileKey = claudeProfileKey();
+    const cachePath = this.cachePath ?? getClaudeUsageCachePath();
+    const snapshot = await this.collectProfile(cachePath);
+    return { ...snapshot, profileKey };
+  }
+
+  private async collectProfile(cachePath: string): Promise<ProviderSnapshot> {
     const prepared = this.prepare && this.isInstalled()
       ? await this.prepare().catch(() => false) : false;
-    const result = await readClaudeUsageCache(this.cachePath);
+    const result = await readClaudeUsageCache(cachePath);
 
     if (result.kind === 'missing') {
       return this.unavailableSnapshot(
@@ -85,28 +86,24 @@ export class ClaudeUsageCollector implements UsageCollector {
         periodLabel:
           window.id === 'five-hour' ? '5-hour window' : '7-day window',
         isHeadline: false,
-        isStale: resetAt !== null && now.getTime() >= resetAt.getTime(),
+        isStale: resetAt ? now >= resetAt
+          : now.getTime() - Date.parse(cache.updatedAt) >= this.staleAfterMs,
         resetAt,
         updatedAt: new Date(cache.updatedAt),
         source: 'local',
       };
     });
 
-    // Claude pushes usage only while it renders a status line, so a cached
-    // window keeps describing the window it was read in until that window
-    // resets. The provider is only stale once every window it reports has
-    // rolled over, which is the point at which no figure describes now.
-    // Judged across every window, not only the shown ones, so hiding a quiet
-    // window cannot make a live provider look stale.
+    // Keep every current window so a quiet one can take over mid-refresh.
     const isStale = reported.every((record) => record.isStale);
-    const records = markHeadline(getShownRecords(reported));
+    const records = markHeadline(reported.filter(r => !r.isStale || isStale || r.id !== getRecordId('five-hour')));
 
     return {
       tool: this.tool,
       state: isStale ? 'stale' : 'available',
       records,
       message: isStale
-        ? 'Every Claude Code window has reset since this was read. Open Claude Code to refresh it.'
+        ? 'Awaiting an update. Open Claude Code to refresh this reading.'
         : null,
     };
   }
@@ -126,33 +123,6 @@ export class ClaudeUsageCollector implements UsageCollector {
 
 function getRecordId(windowId: ClaudeUsageWindow['id']): string {
   return `claude-code:${windowId}`;
-}
-
-/**
- * The weekly window drains slowly enough to read days ahead, so it is always
- * shown. The 5-hour window only earns its space once it is close enough to
- * bind, since below that it competes with the figure that matters. A window
- * that has already reset is hidden too: it reports usage the window no longer
- * holds, so a high reading there would raise a false alarm.
- */
-function getShownRecords(
-  records: readonly UsageRecord[],
-): readonly UsageRecord[] {
-  const shown = records.filter((record) => {
-    if (record.id !== getRecordId('five-hour')) {
-      return true;
-    }
-
-    return (
-      !record.isStale &&
-      record.used !== null &&
-      record.used >= FIVE_HOUR_SHOWN_USED_PERCENT
-    );
-  });
-
-  // A card with no bars says less than one showing a quiet window, so the
-  // filter never removes the last reading a provider has.
-  return shown.length > 0 ? shown : records;
 }
 
 export function isClaudeCodeInstalled(

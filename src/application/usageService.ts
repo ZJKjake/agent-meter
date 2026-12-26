@@ -1,4 +1,5 @@
 import {
+  AiToolId,
   DashboardModel,
   ProviderFirstReportedAt,
   ProviderOrderStore,
@@ -11,8 +12,7 @@ import {
   UsageRepository,
   UsageStatus,
 } from '../domain/usage';
-
-const ATTENTION_REMAINING_THRESHOLD = 20;
+import { ageCard, quotaStatus } from '../domain/quota';
 
 /** Pinned to the top: it is the editor the extension runs inside. */
 const PINNED_TOOL = 'cursor';
@@ -24,8 +24,14 @@ export class UsageService {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
-  public async getDashboard(): Promise<DashboardModel> {
-    const snapshots = await this.repository.getUsage();
+  public async getDashboard(
+    tools?: readonly AiToolId[],
+    onCard?: (card: UsageCardModel) => void,
+  ): Promise<DashboardModel> {
+    const snapshots = await this.repository.getUsage(tools, onCard && ((snapshot) => {
+      const definition = TOOL_DEFINITIONS.find(item => item.id === snapshot.tool);
+      if (definition) { onCard(this.toCardModel(definition, snapshot)); }
+    }));
     const snapshotsByTool = new Map<string, ProviderSnapshot>();
 
     for (const snapshot of snapshots) {
@@ -44,7 +50,7 @@ export class UsageService {
       snapshotsByTool.set(snapshot.tool, snapshot);
     }
 
-    const cards = TOOL_DEFINITIONS.map((definition) => {
+    const cards = TOOL_DEFINITIONS.filter(d => !tools || tools.includes(d.id)).map((definition) => {
       const snapshot = snapshotsByTool.get(definition.id) ?? {
         tool: definition.id, state: 'unavailable' as const, records: [],
         message: 'No collector is configured for this provider yet.',
@@ -68,7 +74,9 @@ export class UsageService {
   private async sortCards(
     cards: readonly UsageCardModel[],
   ): Promise<readonly UsageCardModel[]> {
-    const firstReportedAt = await this.recordReportingProviders(cards);
+    // A read-only or restarting editor can reject preference storage. Retain
+    // the usage readings even if the saved card order cannot be updated.
+    const firstReportedAt: ProviderFirstReportedAt = await this.recordReportingProviders(cards).catch(() => ({}));
     const declaredOrder = new Map(
       cards.map((card, index) => [card.tool, index] as const),
     );
@@ -128,7 +136,9 @@ export class UsageService {
     const quotas = snapshot.records.map((record) => this.toQuotaModel(record));
     const providerState = this.getProviderState(snapshot);
 
-    return {
+    return ageCard({
+      checkedAt: new Date(this.now()).toISOString(),
+      profileKey: snapshot.profileKey,
       tool: definition.id,
       name: definition.name,
       location: snapshot.location,
@@ -136,7 +146,7 @@ export class UsageService {
       description: definition.description,
       quotas,
       updatedAt: this.getLatestUpdatedAt(snapshot.records),
-      status: this.getAggregateStatus(quotas),
+      status: 'unknown',
       providerState,
       message: this.getSnapshotMessage(
         snapshot.message,
@@ -153,7 +163,7 @@ export class UsageService {
               ? 'Cursor API'
               : snapshot.location === 'workspace' ? `${snapshot.locationLabel ?? 'Remote'} account` : 'This computer'
           : this.getProviderStateLabel(providerState),
-    };
+    }, this.now());
   }
 
   private toQuotaModel(record: UsageRecord): UsageQuotaModel {
@@ -213,52 +223,18 @@ export class UsageService {
       };
     }
 
-    const usedPercentage = Math.min(
-      100,
-      Math.max(0, Math.round((used / limit) * 100)),
-    );
-    const remainingPercentage = 100 - usedPercentage;
-
+    const remaining = Math.max(limit - used, 0);
+    const remainingPercentage = limit === 100 ? remaining : (remaining / limit) * 100;
     return {
-      remaining: Math.max(limit - used, 0),
-      usedPercentage,
+      remaining,
+      usedPercentage: Math.min(100, limit === 100 ? used : (used / limit) * 100),
       remainingPercentage,
-      status: this.getStatus(remainingPercentage),
+      status: quotaStatus(remainingPercentage),
     };
-  }
-
-  private getStatus(remainingPercentage: number): UsageStatus {
-    if (remainingPercentage <= 0) {
-      return 'exhausted';
-    }
-
-    if (remainingPercentage <= ATTENTION_REMAINING_THRESHOLD) {
-      return 'attention';
-    }
-
-    return 'healthy';
   }
 
   private getProviderState(snapshot: ProviderSnapshot): ProviderState {
     return snapshot.state;
-  }
-
-  private getAggregateStatus(
-    quotas: readonly UsageQuotaModel[],
-  ): UsageStatus {
-    if (quotas.some((quota) => quota.status === 'exhausted')) {
-      return 'exhausted';
-    }
-
-    if (quotas.some((quota) => quota.status === 'attention')) {
-      return 'attention';
-    }
-
-    if (quotas.length === 0 || quotas.some((quota) => quota.status === 'unknown')) {
-      return 'unknown';
-    }
-
-    return 'healthy';
   }
 
   private getLatestUpdatedAt(records: readonly UsageRecord[]): string | null {

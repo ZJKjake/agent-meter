@@ -87,6 +87,7 @@ export interface UsageRecord {
 export type UsageLocation = 'local' | 'workspace';
 
 export interface ProviderSnapshot {
+  readonly profileKey?: string;
   readonly location?: UsageLocation;
   readonly locationLabel?: string;
   readonly tool: AiToolId;
@@ -101,7 +102,10 @@ export interface UsageCollector {
 }
 
 export interface UsageRepository {
-  getUsage(): Promise<readonly ProviderSnapshot[]>;
+  getUsage(
+    tools?: readonly AiToolId[],
+    onResult?: (snapshot: ProviderSnapshot) => void,
+  ): Promise<readonly ProviderSnapshot[]>;
 }
 
 /** When each provider was first seen reporting, as epoch milliseconds. */
@@ -136,6 +140,10 @@ export interface UsageQuotaModel {
 }
 
 export interface UsageCardModel {
+  readonly checkedAt?: string;
+  readonly profileKey?: string;
+  readonly loading?: boolean;
+  readonly pace?: string;
   /** Historical usage from this window's last connection, never a live account claim. */
   readonly isPreviousReading?: boolean;
   readonly location?: UsageLocation;
@@ -153,6 +161,8 @@ export interface UsageCardModel {
 
 export interface DashboardModel {
   readonly refreshError?: string;
+  readonly refreshing?: boolean;
+  readonly compact?: boolean;
   readonly cards: readonly UsageCardModel[];
   readonly generatedAt: string;
 }

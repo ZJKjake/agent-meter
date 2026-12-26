@@ -23,6 +23,7 @@ export function encodeUsage(snapshots: readonly ProviderSnapshot[], host: UsageE
     snapshots: snapshots.map((snapshot) => {
       try {
         const wire = {
+          profileKey: snapshot.profileKey,
           tool: snapshot.tool,
           state: snapshot.state,
           message: snapshot.message,
@@ -66,11 +67,14 @@ export function decodeUsage(value: unknown, host: UsageEnvelope['host'] = 'local
 }
 
 function decodeSnapshot(snapshot: Record<string, unknown>, tool: AiToolId): ProviderSnapshot {
-  if (!STATES.includes(snapshot.state as string) || !nullableText(snapshot.message) ||
+  if ((snapshot.profileKey !== undefined && (tool !== 'claude-code' ||
+      typeof snapshot.profileKey !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot.profileKey))) ||
+      !STATES.includes(snapshot.state as string) || !nullableText(snapshot.message) ||
       !Array.isArray(snapshot.records) || snapshot.records.length > 20) {
     throw new Error('Invalid AgentMeter usage snapshot.');
   }
   return {
+    profileKey: snapshot.profileKey as string | undefined,
     tool, state: snapshot.state as ProviderSnapshot['state'], message: snapshot.message as string | null,
     records: snapshot.records.map((record: unknown): UsageRecord => {
       if (!object(record) || record.tool !== tool || !text(record.id) ||

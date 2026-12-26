@@ -1,12 +1,10 @@
-import { createHash } from 'node:crypto';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ClaudeUsageCollector } from '../collectors/claudeUsageCollector';
 import { CodexUsageCollector } from '../collectors/codexUsageCollector';
 import { CollectorUsageRepository } from '../usage/collectorUsageRepository';
 import {
-  buildClaudeStatusLineCommand, getClaudeSettingsPath, installClaudeStatusLineBridge,
-  mergeClaudeStatusLineSettings, readClaudeSettings, writeClaudeSettings,
+  getClaudeSettingsPath, readClaudeSettings,
 } from '../claude/claudeSettings';
 import { encodeUsage } from './usageProtocol';
 import { parseRemoteRequest } from './remoteWorkerProtocol';
@@ -27,26 +25,20 @@ export async function runRemoteRequest(input: unknown, directory: string): Promi
           request.autoConfigureClaude ? () => ensureClaudeStatusLine({ bridgeSource: request.bridgeSource! }) : undefined),
         new CodexUsageCollector(undefined, undefined, request.clientVersion),
       ]);
-      result = { usage: encodeUsage(await repository.getUsage(), 'workspace') };
+      result = { usage: encodeUsage(await repository.getUsage(request.tools), 'workspace') };
     } else {
       const settingsPath = getClaudeSettingsPath();
       const current = await readClaudeSettings(settingsPath);
       // Only an opaque revision and presence flag leave this machine, never settings.
-      const revision = createHash('sha256').update(JSON.stringify({ exists: current.exists,
-        settings: current.settings })).digest('hex');
       if (request.operation === 'inspect-claude') {
-        result = { hasStatusLine: current.hasStatusLine, revision };
-      } else if (revision !== request.expectedRevision ||
+        result = { hasStatusLine: current.hasStatusLine, linked: current.linked, revision: current.revision };
+      } else if (current.revision !== request.expectedRevision || current.linked ||
                  (current.hasStatusLine && !request.replaceStatusLine)) {
         result = { configured: false };
       } else {
-        await mkdir(join(directory, 'dist'), { mode: 0o700 });
-        await writeFile(join(directory, 'dist', 'claude-statusline-bridge.js'), request.bridgeSource!,
-          { mode: 0o600, flag: 'wx' });
-        const bridgePath = await installClaudeStatusLineBridge(directory);
-        await writeClaudeSettings(settingsPath, mergeClaudeStatusLineSettings(current.settings,
-          buildClaudeStatusLineCommand(bridgePath)), current.hasStatusLine);
-        result = { configured: true };
+        result = { configured: await ensureClaudeStatusLine({
+          bridgeSource: request.bridgeSource!, expectedRevision: current.revision, restore: request.restore,
+        }) };
       }
     }
     result = { version: 1, id: request.id, operation: request.operation, ok: true, ...result };

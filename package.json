@@ -2,7 +2,7 @@
   "name": "agentmeter",
   "displayName": "AgentMeter",
   "description": "Track Cursor, Claude Code, and Codex usage and remaining quotas in local and SSH workspaces.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "zjkjake",
   "author": "zjkjake",
   "license": "MIT",
@@ -116,6 +116,22 @@
       {
         "command": "agentmeter.configureProviders",
         "title": "AgentMeter: Configure Providers"
+      },
+      {
+        "command": "agentmeter.restoreClaudeCode",
+        "title": "AgentMeter: Restore Previous Claude Code Status Line"
+      },
+      {
+        "command": "agentmeter.customize",
+        "title": "AgentMeter: Customize Dashboard"
+      },
+      {
+        "command": "agentmeter.diagnostics",
+        "title": "AgentMeter: Show Provider Diagnostics"
+      },
+      {
+        "command": "agentmeter.cursorSignIn",
+        "title": "AgentMeter: Cursor Sign-in Help"
       }
     ],
     "configuration": {
@@ -146,6 +162,111 @@
           "maximum": 60,
           "scope": "application",
           "description": "How often AgentMeter refreshes provider usage automatically, in minutes. Usage also refreshes when the editor regains focus."
+        },
+        "agentmeter.compact": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Show denser usage cards with the same quotas and reset times."
+        },
+        "agentmeter.pinnedProvider": {
+          "type": "string",
+          "default": "auto",
+          "scope": "application",
+          "description": "Choose which provider appears first. Auto puts active providers first.",
+          "enum": [
+            "auto",
+            "cursor",
+            "claude-code",
+            "codex"
+          ]
+        },
+        "agentmeter.hiddenProviders": {
+          "type": "array",
+          "default": [],
+          "scope": "application",
+          "description": "Hide these providers from the dashboard, status bar and notifications. Collection settings are separate.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "cursor",
+              "claude-code",
+              "codex"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "agentmeter.statusBar.activeOnly": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Omit providers without an active quota from the status bar."
+        },
+        "agentmeter.statusBar.providers": {
+          "type": "array",
+          "default": [
+            "cursor",
+            "claude-code",
+            "codex"
+          ],
+          "scope": "application",
+          "description": "Choose which providers are included in the status bar.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "cursor",
+              "claude-code",
+              "codex"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "agentmeter.statusBar.cursor": {
+          "type": "string",
+          "default": "auto",
+          "scope": "application",
+          "description": "Prefer this quota in the status bar when available. Auto uses the tightest current quota.",
+          "enum": [
+            "auto",
+            "Cursor Models pool",
+            "Other Models pool"
+          ]
+        },
+        "agentmeter.statusBar.claude-code": {
+          "type": "string",
+          "default": "auto",
+          "scope": "application",
+          "description": "Prefer this quota in the status bar when available. Auto uses the tightest current quota.",
+          "enum": [
+            "auto",
+            "5-hour window",
+            "7-day window"
+          ]
+        },
+        "agentmeter.statusBar.codex": {
+          "type": "string",
+          "default": "auto",
+          "scope": "application",
+          "description": "Prefer this quota in the status bar when available. Auto uses the tightest current quota.",
+          "enum": [
+            "auto",
+            "5-hour window",
+            "1-week window"
+          ]
+        },
+        "agentmeter.lowQuotaThreshold": {
+          "type": "integer",
+          "default": 0,
+          "scope": "application",
+          "description": "Notify once when a live provider balance reaches this percentage. Zero disables notifications.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "agentmeter.showPace": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Estimate usage pace and time to depletion from recent readings in this window. No history is saved."
         }
       }
     },

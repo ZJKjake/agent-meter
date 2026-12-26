@@ -365,7 +365,7 @@ describe('status bar formatter', () => {
     expect(view.severity).toBe('unknown');
   });
 
-  it('shows the last known remaining value while labeling stale data', () => {
+  it('keeps expired readings in the tooltip and out of the live headline', () => {
     const view = formatStatusBar(
       dashboard([
         card('claude-code', {
@@ -376,9 +376,9 @@ describe('status bar formatter', () => {
       ]),
     );
 
-    expect(view.text).toBe('$(agentmeter-logo) AgentMeter · Claude Code 32%');
+    expect(view.text).toBe('$(agentmeter-logo) AgentMeter · Claude Code —');
     expect(view.tooltip).toContain('32% left');
     expect(view.tooltip).toContain('last read before it reset');
-    expect(view.severity).toBe('attention');
+    expect(view.severity).toBe('unknown');
   });
 });

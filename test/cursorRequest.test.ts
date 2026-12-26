@@ -49,3 +49,18 @@ describe('Cursor network failure isolation', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+it('cancels the request signal and discards a late successful response after opt-out', async () => {
+  const c = collector();
+  const pending = c.collect();
+  await settle();
+  const signal = fake.request.mock.calls[0][1].signal;
+  expect(signal.aborted).toBe(false);
+  c.cancel();
+  expect(signal.aborted).toBe(true);
+  deliver(response);
+  response.emit('data', Buffer.from(JSON.stringify({ enabled: true, planUsage: { apiPercentUsed: 73 } })));
+  response.emit('end');
+  expect(await pending).toMatchObject({ state: 'setup-required', records: [] });
+  expect(vi.getTimerCount()).toBe(0);
+});

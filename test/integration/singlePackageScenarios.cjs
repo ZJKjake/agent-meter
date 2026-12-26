@@ -1,3 +1,5 @@
+const profileKey = require('node:crypto').createHash('sha256').update('/home/dev/.claude/settings.json').digest('hex');
+const claudeCache = '/home/dev/.agentmeter/profiles/' + profileKey + '/claude-code-usage.json';
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const vscode = require('vscode');
@@ -12,7 +14,7 @@ exports.run = async function ({ reportPath }) {
     const remote = (p) => root.with({ path: p, query: '', fragment: '' });
     await vscode.workspace.fs.stat(remote('/home/dev/.agentmeter-single-test'));
     const mode = remote('/home/dev/.agentmeter-fixture-mode');
-    const cache = remote('/home/dev/.agentmeter/claude-code-usage.json');
+    const cache = remote(claudeCache);
     const originalCache = await vscode.workspace.fs.readFile(cache);
     async function check(name, expected) {
       const result = await run({ reportPath: reportPath.replace('.json', `-${name}.json`),

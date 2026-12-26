@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UsageRecord } from '../src/domain/usage';
 import {
   CodexUsageCollector,
@@ -15,6 +15,9 @@ function toComparable(records: readonly UsageRecord[]) {
 }
 
 describe('parseRateLimitRecords', () => {
+  // Pin the clock to the capture date of the sanitized provider fixture.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime('2026-09-05T00:00:00Z'); });
+  afterEach(() => { vi.useRealTimers(); });
   it('normalizes primary and secondary rate-limit windows', () => {
     const records = parseRateLimitRecords({
       rateLimits: {
@@ -150,49 +153,18 @@ describe('parseRateLimitRecords', () => {
     );
   });
 
-  it('falls back to one deterministic pool when no general limit is reported', () => {
-    const buildResponse = (reversed: boolean) => {
-      const zebra = {
-        limitId: 'zebra',
-        limitName: 'Zebra',
-        primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 1 },
-      };
-      const alpha = {
-        limitId: 'alpha',
-        limitName: 'Alpha',
-        primary: { usedPercent: 60, windowDurationMins: 300, resetsAt: 1 },
-      };
-
-      return {
-        rateLimitsByLimitId: reversed
-          ? { zebra, alpha }
-          : { alpha, zebra },
-      };
-    };
-
-    // Codex always sends a general limit in practice. If it ever stops, one
-    // pool stands in rather than every pool arriving at once, and which one
-    // cannot depend on the order the response happened to use.
-    for (const reversed of [false, true]) {
-      const records = parseRateLimitRecords(buildResponse(reversed));
-
-      expect(records.map((record) => record.id)).toEqual(['alpha:primary']);
-      expect(records[0].isHeadline).toBe(true);
-    }
+  it('does not substitute a model when the general quota is missing', () => {
+    const model = {limitId: 'model', primary: {usedPercent: 99}};
+    expect(parseRateLimitRecords({ rateLimitsByLimitId: { model } })).toEqual([]);
+    expect(parseRateLimitRecords({ rateLimits: model })).toEqual([]);
   });
 
-  it('names the stand-in pool by its id when Codex omits a limit name', () => {
-    const records = parseRateLimitRecords({
-      rateLimitsByLimitId: {
-        codex_unnamed: {
-          primary: { usedPercent: 95, windowDurationMins: 10_080, resetsAt: 1 },
-        },
-      },
-    });
-
-    expect(records.map((record) => record.scopeLabel)).toEqual([
-      'codex_unnamed',
-    ]);
+  it('ignores expired windows for the headline', () => {
+    const result = parseRateLimitRecords({ rateLimits: {
+      primary: {usedPercent: 100, resetsAt: 1},
+      secondary: {usedPercent: 12, resetsAt: 1_900_000_000},
+    } });
+    expect(result).toMatchObject([{isStale:true, isHeadline:false}, {isStale:false, isHeadline:true}]);
   });
 
   it('reports a missing Codex CLI as unsupported', async () => {

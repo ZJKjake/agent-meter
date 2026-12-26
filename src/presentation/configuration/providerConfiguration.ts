@@ -1,58 +1,40 @@
 import * as vscode from 'vscode';
-import {
-  buildClaudeStatusLineCommand,
-  getClaudeSettingsPath,
-  installClaudeStatusLineBridge,
-  mergeClaudeStatusLineSettings,
-  readClaudeSettings,
-  writeClaudeSettings,
-} from '../../infrastructure/claude/claudeSettings';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { getClaudeSettingsPath, readClaudeSettings } from '../../infrastructure/claude/claudeSettings';
+import { ensureClaudeStatusLine } from '../../infrastructure/claude/automaticClaudeSetup';
 
 export async function configureClaudeCode(
-  context: vscode.ExtensionContext,
+  context: vscode.ExtensionContext, restore = false,
 ): Promise<void> {
-  const settingsPath = getClaudeSettingsPath();
-
   try {
-    const current = await readClaudeSettings(settingsPath);
-    let backupExisting = false;
-
-    if (current.hasStatusLine) {
-      const choice = await vscode.window.showWarningMessage(
-        'Claude Code already has a status line configured. Replace it with AgentMeter?',
-        'Replace status line',
-        'Cancel',
-      );
-
-      if (choice !== 'Replace status line') {
-        return;
-      }
-
-      backupExisting = true;
+    const current = await readClaudeSettings(getClaudeSettingsPath());
+    if (current.linked) {
+      void vscode.window.showWarningMessage('Claude settings are linked. AgentMeter left them untouched. Manage the status line through your dotfiles or use a regular settings file.');
+      return;
     }
-
-    const bridgePath = await installClaudeStatusLineBridge(
-      context.extensionPath,
-    );
-    const command = buildClaudeStatusLineCommand(bridgePath);
-    const settings = mergeClaudeStatusLineSettings(current.settings, command);
-    const result = await writeClaudeSettings(
-      settingsPath,
-      settings,
-      backupExisting,
-    );
-
-    const backupMessage = result.backupPath
-      ? ` A backup was saved to ${result.backupPath}.`
-      : '';
-    void vscode.window.showInformationMessage(
-      `Claude Code status line configured for AgentMeter.${backupMessage} Usage appears after Claude Code provides its next status update.`,
-    );
+    if (restore || current.hasStatusLine) {
+      const action = restore ? 'Restore status line' : 'Replace status line';
+      const choice = await vscode.window.showWarningMessage(restore
+        ? 'Restore the previous Claude status line on this computer and stop automatic setup for this profile?'
+        : 'Claude Code already has a status line configured. Replace it with AgentMeter?', action, 'Cancel');
+      if (choice !== action) { return; }
+    }
+    const ok = await ensureClaudeStatusLine({
+      restore, expectedRevision: current.revision,
+      bridgeSource: restore ? '' : await readFile(join(context.extensionPath, 'dist', 'claude-statusline-bridge.js'), 'utf8'),
+    });
+    if (!ok) {
+      void vscode.window.showWarningMessage(restore
+        ? 'No unchanged AgentMeter status line was found for this profile. Your settings were preserved.'
+        : 'Claude settings changed, are busy, or disallow setup. Review the settings and try again.');
+      return;
+    }
+    void vscode.window.showInformationMessage(restore
+      ? 'Claude status line restored. Automatic setup is paused for this profile.'
+      : 'Claude status line configured. Existing settings were backed up. Usage appears on the next Claude update.');
   } catch {
-    console.error('AgentMeter failed to configure Claude Code.');
-    void vscode.window.showErrorMessage(
-      'AgentMeter could not configure Claude Code. Check that ~/.claude/settings.json contains valid JSON.',
-    );
+    void vscode.window.showErrorMessage('Could not update Claude Code. Check that the active settings file is writable and contains valid JSON.');
   }
 }
 

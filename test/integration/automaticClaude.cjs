@@ -1,3 +1,5 @@
+const profileKey = require('node:crypto').createHash('sha256').update('/home/dev/.claude/settings.json').digest('hex');
+const claudeCache = '/home/dev/.agentmeter/profiles/' + profileKey + '/claude-code-usage.json';
 // Requires the dedicated disposable Linux fixture; never run against a real account.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -46,7 +48,7 @@ exports.run = async function ({ reportPath }) {
     };
     await executeStatusLine(settings.statusLine.command);
     assert.equal(await read(output), 'CUSTOM STATUS');
-    const cache = await read('/home/dev/.agentmeter/claude-code-usage.json');
+    const cache = await read(claudeCache);
     assert(!cache.includes('private') && !cache.includes('token') && !cache.includes('transcript'));
     report.checks.push('Installed bridge preserves the existing formatter and stores only normalized usage');
     const dashboard = await vscode.commands.executeCommand('agentmeter.refresh');
